@@ -1094,6 +1094,7 @@
         if (sec === 'trainers') return ['director', 'admin'].includes(role);
         if (sec === 'clients') return ['director', 'admin', 'trainer'].includes(role);
         if (sec === 'leads' || sec === 'marketing' || sec === 'analytics') return ['director', 'admin'].includes(role);
+        if (sec === 'messages') return ['director', 'admin'].includes(role);
         if (sec === 'subscriptions') return ['director', 'admin', 'client'].includes(role);
         if (sec === 'visits') return ['director', 'admin', 'trainer', 'client'].includes(role);
         if (sec === 'bookings') return ['director', 'admin', 'trainer', 'client'].includes(role);
@@ -1927,6 +1928,14 @@
           { id: 'illness', name: 'Болезнь', color: '#f59e0b', consumeVisit: false }, { id: 'personal', name: 'Личные обстоятельства', color: '#0ea5e9', consumeVisit: false },
           { id: 'no_show', name: 'Без предупреждения', color: '#f43f5e', consumeVisit: true }, { id: 'studio', name: 'По инициативе студии', color: '#64748b', consumeVisit: false }
         ],
+        quickReplies: [
+          { id: 'qr_hello', name: 'Приветствие', description: 'Здравствуйте! Чем можем помочь?' },
+          { id: 'qr_wait', name: 'Ответим позже', description: 'Спасибо за сообщение! Ответим в течение рабочего дня.' },
+          { id: 'qr_cancel', name: 'Отмена занятия', description: 'Занятие отменено, визит вернули на абонемент.' },
+          { id: 'qr_move', name: 'Перенос записи', description: 'Да, можно перенести запись — выберите другое время в расписании в приложении.' },
+          { id: 'qr_pay', name: 'Оплата', description: 'Оплата получена, спасибо! Абонемент продлён.' },
+          { id: 'qr_bye', name: 'До встречи', description: 'До встречи в студии! Хорошей тренировки 💜' }
+        ],
         absenceTypes: [
           { id: 'vacation', name: 'Отпуск', color: '#10b981', paid: true }, { id: 'sick', name: 'Больничный', color: '#f59e0b', paid: true },
           { id: 'unpaid', name: 'Без оплаты', color: '#64748b', paid: false }
@@ -2671,7 +2680,8 @@
       { label: 'Операции', items: [
         { id: 'trainers', label: 'Тренеры', icon: 'dumbbell' },
         { id: 'leads', label: 'Лиды', icon: 'target' },
-        { id: 'marketing', label: 'Маркетинг', icon: 'megaphone' }
+        { id: 'marketing', label: 'Маркетинг', icon: 'megaphone' },
+        { id: 'messages', label: 'Сообщения', icon: 'message-circle' }
       ]},
       { label: 'Финансы', items: [
         { id: 'finance', label: 'Финансы', icon: 'wallet' }
@@ -2942,6 +2952,7 @@
               rawDispatch({ ...msg.payload, _remote: true });
               if (msg.payload.type === 'REGISTER_CLIENT') pushToast('Новая регистрация в клиентском портале', { tone: 'info' });
               else if (msg.payload.type === 'PORTAL_TRIAL_REQUEST') pushToast('Новая заявка на пробное', { tone: 'info' });
+              else if (msg.payload.type === 'SEND_CLIENT_MESSAGE' && msg.payload.direction !== 'out') pushToast('Новое сообщение от клиента', { tone: 'info' });
             } else if (msg.type === 'PRESENCE') {
               setOnline(prev => {
                 const next = { ...prev };
@@ -3094,6 +3105,7 @@
         case 'finance': return <FinanceModule route={route} user={user} />;
         case 'leads': return <LeadsModule route={route} user={user} />;
         case 'marketing': return <MarketingModule route={route} user={user} />;
+        case 'messages': return <MessagesInboxModule route={route} user={user} />;
         case 'analytics': return <AnalyticsModule route={route} user={user} />;
         case 'settings': return <SettingsModule route={route} user={user} />;
         case 'dictionaries': return <DictionariesModule route={route} user={user} />;
@@ -3825,6 +3837,33 @@
       for (let y = 0; y < cells; y++) for (let x = 0; x < cells; x++) if (!(x < 8 && y < 8) && !(x > cells - 9 && y < 8) && !(x < 8 && y > cells - 9)) grid[y][x] = rng() > .52;
       return <div className="inline-grid rounded-lg p-2 bg-white border" style={{ gridTemplateColumns: `repeat(${cells}, 1fr)`, width: size, height: size, borderColor: 'var(--border)' }}>{grid.flat().map((on, i) => <span key={i} style={{ background: on ? '#0f172a' : '#fff' }} />)}</div>;
     }
+    // Подсказки для чата с клиентом: сначала контекст (занятие, абонемент, ДР),
+    // затем базовые ответы из редактируемого справочника quickReplies.
+    function suggestedReplies(state, client) {
+      const out = [];
+      if (!client) return out;
+      const sub = activeSub(state, client.id);
+      const next = state.bookings
+        .filter(b => b.clientId === client.id && ['booked', 'waitlist'].includes(b.status))
+        .map(b => ({ ...b, ci: state.classInstances.find(ci => ci.id === b.classInstanceId) }))
+        .filter(x => x.ci && new Date(`${x.ci.date}T${x.ci.timeStart}:00`) >= new Date())
+        .sort((a, b) => (a.ci.date + a.ci.timeStart).localeCompare(b.ci.date + b.ci.timeStart))[0];
+      if (next) {
+        const ty = typeOf(state, next.ci.classTypeId);
+        const tr = trainerOf(state, next.ci.trainerId);
+        out.push({ id: 'next', label: `${ty.name} ${fmtDateShort(next.ci.date)}`, icon: 'calendar-check', text: `Напоминаем: ${ty.name} ${fmtDate(next.ci.date)} в ${fmtTime(next.ci.timeStart)}${tr ? ', тренер ' + tr.name : ''}. ${next.status === 'waitlist' ? 'Вы в листе ожидания.' : 'Ждём вас в студии!'}` });
+      }
+      if (sub) {
+        const days = Math.max(0, diffDays(todayISO(), sub.endDate));
+        if (days <= 7) out.push({ id: 'sub', label: `Абонемент: ${days} дн.`, icon: 'credit-card', text: `Ваш абонемент действует до ${fmtDateShort(sub.endDate)} (осталось ${days} ${plural(days, 'день', 'дня', 'дней')}). Продлить можно в приложении в разделе «Абонемент».` });
+      } else {
+        out.push({ id: 'nosub', label: 'Нет абонемента', icon: 'credit-card', text: 'У вас нет активного абонемента. Выбрать тариф можно в приложении в разделе «Абонемент».' });
+      }
+      const bd = isBirthdaySoon(client, 14);
+      if (bd !== false) out.push({ id: 'bday', label: bd === 0 ? 'День рождения!' : `ДР через ${bd} дн.`, icon: 'cake', text: bd === 0 ? `С днём рождения, ${client.firstName}! Ждём вас на тренировке 🎉` : `${client.firstName}, с наступающим днём рождения! Ждём вас в студии 🎁` });
+      (state.dictionaries?.quickReplies || []).forEach(q => out.push({ id: 'q_' + q.id, label: q.name, icon: 'message-square', text: q.description || q.name }));
+      return out;
+    }
     function ClientDrawer({ client, route, user, onClose }) {
       const { state, dispatch, navigate, ui } = useApp();
       const tab = route.query.tab || 'subs';
@@ -3890,7 +3929,10 @@
                   </div>
                 </div>) : <EmptyState icon="message-circle" title="Сообщений нет" text="Клиент может написать из приложения, ответ появится здесь." />}
               </div>
-              <form className="flex gap-2 mt-3" onSubmit={e => { e.preventDefault(); if (!msgText.trim()) return; dispatch({ type: 'SEND_CLIENT_MESSAGE', clientId: client.id, text: msgText.trim(), direction: 'out', opId: uid('op') }, { message: 'Сообщение отправлено клиенту' }); setMsgText(''); }}>
+              <div className="flex gap-1.5 overflow-x-auto hide-scroll mt-3 pb-1">
+                {suggestedReplies(state, client).map(s => <button key={s.id} type="button" className="btn btn-sm shrink-0" title={s.text} onClick={() => setMsgText(s.text)}><Icon name={s.icon} size={11} />{s.label}</button>)}
+              </div>
+              <form className="flex gap-2 mt-2" onSubmit={e => { e.preventDefault(); if (!msgText.trim()) return; dispatch({ type: 'SEND_CLIENT_MESSAGE', clientId: client.id, text: msgText.trim(), direction: 'out', opId: uid('op') }, { message: 'Сообщение отправлено клиенту' }); setMsgText(''); }}>
                 <Input value={msgText} onChange={e => setMsgText(e.target.value)} placeholder="Написать клиенту…" />
                 <button className="btn btn-primary btn-icon shrink-0" type="submit" aria-label="Отправить"><Icon name="send" size={15} /></button>
               </form>
@@ -4012,6 +4054,32 @@
           {route.id && state.clients.find(c => c.id === route.id) && <ClientDrawer client={state.clients.find(c => c.id === route.id)} route={route} user={user} onClose={() => navigate('clients', '', {})} />}
         </div>
       );
+    }
+
+    // ===== МОДУЛЬ: СООБЩЕНИЯ (входящие от клиентов) =====
+    function MessagesInboxModule({ route, user }) {
+      const { state, navigate } = useApp();
+      const byClient = {};
+      (state.clientMessages || []).forEach(m => { (byClient[m.clientId] = byClient[m.clientId] || []).push(m); });
+      const threads = Object.entries(byClient).map(([clientId, list]) => {
+        const msgs = list.slice().sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+        return { clientId, client: state.clients.find(x => x.id === clientId), last: msgs[msgs.length - 1], unread: msgs.filter(m => m.direction === 'in' && !m.readByAdmin).length, count: msgs.length };
+      }).sort((a, b) => new Date(b.last.createdAt) - new Date(a.last.createdAt));
+      const totalUnread = sum(threads, t => t.unread);
+      return <div>
+        <PageHeader title="Сообщения" subtitle={`${threads.length} диалогов · ${totalUnread} непрочитанных`} />
+        <div className="panel overflow-hidden divide-y" style={{ borderColor: 'var(--border)' }}>
+          {threads.map(t => <button key={t.clientId} className="w-full flex items-center gap-3 p-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60" onClick={() => navigate('clients', t.clientId, { tab: 'messages' })}>
+            <Avatar name={clientName(t.client)} size={36} color={t.client?.gender === 'm' ? '#0ea5e9' : '#f59e0b'} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2"><span className="text-[12px] font-semibold truncate">{clientName(t.client)}</span>{t.unread > 0 && <Badge tone="red">{t.unread}</Badge>}</div>
+              <div className="text-[11px] muted truncate">{t.last.direction === 'out' ? 'Вы: ' : ''}{t.last.text}</div>
+            </div>
+            <div className="text-right shrink-0"><div className="text-[9px] muted">{fmtDateTime(t.last.createdAt)}</div><div className="text-[9px] muted">{t.count} сообщ.</div></div>
+          </button>)}
+          {!threads.length && <EmptyState icon="message-circle" title="Сообщений пока нет" text="Клиенты могут писать из приложения." />}
+        </div>
+      </div>;
     }
 
     // ===== МОДУЛЬ: SUBSCRIPTIONS =====
@@ -5951,6 +6019,7 @@
       { key: 'marketingChannels', label: 'Каналы маркетинга', icon: 'send', group: 'Коммуникации', source: 'dict' },
       { key: 'documentTypes', label: 'Типы документов', icon: 'file-text', group: 'Коммуникации', source: 'dict' },
       { key: 'cancelReasons', label: 'Причины отмен', icon: 'calendar-x', group: 'Коммуникации', source: 'dict' },
+      { key: 'quickReplies', label: 'Быстрые ответы', icon: 'message-square', group: 'Коммуникации', source: 'dict' },
       { key: 'absenceTypes', label: 'Типы отсутствий', icon: 'plane', group: 'Коммуникации', source: 'dict' },
       { key: 'noteCategories', label: 'Категории заметок', icon: 'sticky-note', group: 'Коммуникации', source: 'dict' },
       { key: 'positions', label: 'Должности', icon: 'briefcase', group: 'Прочее', source: 'dict' },

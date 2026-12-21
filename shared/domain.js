@@ -913,6 +913,7 @@ function can(roleOrUser, perm) {
     if (sec === 'trainers') return ['director', 'admin'].includes(role);
     if (sec === 'clients') return ['director', 'admin', 'trainer'].includes(role);
     if (sec === 'leads' || sec === 'marketing' || sec === 'analytics') return ['director', 'admin'].includes(role);
+    if (sec === 'messages') return ['director', 'admin'].includes(role);
     if (sec === 'subscriptions') return ['director', 'admin', 'client'].includes(role);
     if (sec === 'visits') return ['director', 'admin', 'trainer', 'client'].includes(role);
     if (sec === 'bookings') return ['director', 'admin', 'trainer', 'client'].includes(role);
@@ -1745,6 +1746,14 @@ function createDictionaries() {
     cancelReasons: [
       { id: 'illness', name: 'Болезнь', color: '#f59e0b', consumeVisit: false }, { id: 'personal', name: 'Личные обстоятельства', color: '#0ea5e9', consumeVisit: false },
       { id: 'no_show', name: 'Без предупреждения', color: '#f43f5e', consumeVisit: true }, { id: 'studio', name: 'По инициативе студии', color: '#64748b', consumeVisit: false }
+    ],
+    quickReplies: [
+      { id: 'qr_hello', name: 'Приветствие', description: 'Здравствуйте! Чем можем помочь?' },
+      { id: 'qr_wait', name: 'Ответим позже', description: 'Спасибо за сообщение! Ответим в течение рабочего дня.' },
+      { id: 'qr_cancel', name: 'Отмена занятия', description: 'Занятие отменено, визит вернули на абонемент.' },
+      { id: 'qr_move', name: 'Перенос записи', description: 'Да, можно перенести запись — выберите другое время в расписании в приложении.' },
+      { id: 'qr_pay', name: 'Оплата', description: 'Оплата получена, спасибо! Абонемент продлён.' },
+      { id: 'qr_bye', name: 'До встречи', description: 'До встречи в студии! Хорошей тренировки 💜' }
     ],
     absenceTypes: [
       { id: 'vacation', name: 'Отпуск', color: '#10b981', paid: true }, { id: 'sick', name: 'Больничный', color: '#f59e0b', paid: true },
