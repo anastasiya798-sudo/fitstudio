@@ -11,6 +11,7 @@ const config = {
   refreshTtlDays: Number(process.env.REFRESH_TTL_DAYS || 30),
   demoCode: process.env.DEMO_CODE || '1234',
   corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000').split(',').map(s => s.trim()).filter(Boolean),
+  ngrokDomain: process.env.NGROK_DOMAIN || '',
   isProd: process.env.NODE_ENV === 'production'
 };
 

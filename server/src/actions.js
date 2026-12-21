@@ -180,10 +180,12 @@ async function publicTrialRequest(payload, opts = {}) {
   const lastName = String(payload.lastName || '').trim().slice(0, 80);
   const phone = String(payload.phone || '').trim().slice(0, 40);
   const email = String(payload.email || '').trim().slice(0, 120);
+  const contactChannel = ['telegram', 'instagram', 'viber', 'whatsapp', 'sms'].includes(payload.contactChannel) ? payload.contactChannel : 'telegram';
+  const contactValue = String(payload.contactValue || '').trim().slice(0, 120);
   if (!firstName || !domain.isValidPhone(phone)) throw badRequest('Укажите имя и телефон');
   if (email && !domain.isValidEmail(email)) throw badRequest('Некорректный email');
   const actor = { id: 'portal', role: 'client', sub: 'public', name: 'Клиентский портал' };
-  const action = { type: 'PORTAL_TRIAL_REQUEST', firstName, lastName, phone, email, at: now(), actorId: 'portal' };
+  const action = { type: 'PORTAL_TRIAL_REQUEST', firstName, lastName, phone, email, contactChannel, contactValue, at: now(), actorId: 'portal' };
   const result = await applyAction(actor, action, { channel: 'sync', event: 'action', ip: opts.ip || null });
   if (result.changed) {
     broadcastStaffAction({ action, seq: result.seq, actor: { id: 'portal', role: 'client', name: 'Клиентский портал' }, sourceTabId: null });

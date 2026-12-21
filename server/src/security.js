@@ -29,7 +29,7 @@ function sanitizeAction(user, input, state) {
     const allowed = new Set([
       'BOOK_CLASS', 'CANCEL_BOOKING', 'FREEZE_SUBSCRIPTION', 'UNFREEZE_SUBSCRIPTION',
       'SELL_SUBSCRIPTION', 'RENEW_SUBSCRIPTION_CLIENT', 'UPSERT', 'READ_NOTIFICATIONS',
-      'SCAN_CLIENT_EVENTS', 'CLEAR_PORTAL_FEEDBACK'
+      'SCAN_CLIENT_EVENTS', 'CLEAR_PORTAL_FEEDBACK', 'SEND_CLIENT_MESSAGE', 'READ_CLIENT_MESSAGES'
     ]);
     if (!allowed.has(action.type)) throw forbidden('Клиенту недоступно это действие');
     if (action.type === 'BOOK_CLASS') {
@@ -72,6 +72,7 @@ function sanitizeAction(user, input, state) {
         action.clientId = user.sub;
       }
     } else if (action.type === 'SELL_SUBSCRIPTION') {
+      if (state.settings?.clientAuth?.allowPurchase !== true) throw forbidden('Покупка через приложение отключена. Оформите абонемент на ресепшн или свяжитесь со студией');
       action.clientId = user.sub;
       const plan = state.subscriptionPlans.find(p => p.id === action.planId && p.active !== false);
       if (!plan) throw badRequest('Тариф не найден');
@@ -97,6 +98,7 @@ function sanitizeAction(user, input, state) {
       action.autoRenew = false;
     } else if (action.type === 'RENEW_SUBSCRIPTION_CLIENT') {
       if (!ownsSubscription(state, action.subscriptionId, user.sub)) throw forbidden('Чужой абонемент');
+      if (state.settings?.clientAuth?.allowPurchase !== true) throw forbidden('Продление через приложение отключено. Обратитесь на ресепшн');
       const plan = state.subscriptionPlans.find(p => p.id === action.planId && p.active !== false);
       if (!plan) throw badRequest('Тариф не найден');
       action.clientId = user.sub;
@@ -148,12 +150,18 @@ function sanitizeAction(user, input, state) {
       delete action.userId;
     } else if (action.type === 'SCAN_CLIENT_EVENTS') {
       action.clientId = user.sub;
+    } else if (action.type === 'SEND_CLIENT_MESSAGE') {
+      action.clientId = user.sub;
+      action.direction = 'in';
+    } else if (action.type === 'READ_CLIENT_MESSAGES') {
+      action.clientId = user.sub;
+      action.side = 'client';
     }
     return action;
   }
 
   if (role === 'trainer') {
-    if (action.type === 'MARK_ATTENDANCE' || action.type === 'MARK_NO_SHOW') {
+    if (action.type === 'MARK_ATTENDANCE' || action.type === 'MARK_NO_SHOW' || action.type === 'CORRECT_ATTENDANCE') {
       const booking = state.bookings.find(b => b.id === action.bookingId);
       const instance = booking && state.classInstances.find(ci => ci.id === booking.classInstanceId);
       if (!instance || instance.trainerId !== user.trainerId) throw forbidden('Можно отмечать только свои занятия');

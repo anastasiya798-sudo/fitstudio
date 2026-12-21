@@ -120,6 +120,7 @@ function clientAuthSettings(state) {
   return {
     verification,
     allowRegistration: raw.allowRegistration !== false,
+    allowPurchase: raw.allowPurchase === true,
     contactTelegram: raw.contactTelegram || '',
     contactInstagram: raw.contactInstagram || ''
   };

@@ -34,7 +34,10 @@ function scopeStateForClient(state, clientId) {
       theme: state.settings.theme, currency: state.settings.currency,
       workingHours: state.settings.workingHours, timezone: state.settings.timezone,
       studioName: state.meta.studioName,
-      clientAuth: { cancelBeforeHours: state.settings?.clientAuth?.cancelBeforeHours ?? 3 }
+      clientAuth: {
+        cancelBeforeHours: state.settings?.clientAuth?.cancelBeforeHours ?? 3,
+        allowPurchase: state.settings?.clientAuth?.allowPurchase === true
+      }
     },
     client,
     clients: [client],
@@ -72,6 +75,7 @@ function scopeStateForClient(state, clientId) {
       source: r.source, clientId: r.clientId === clientId ? clientId : null,
       clientName: r.clientId === clientId ? 'Вы' : 'Клиент'
     })),
+    clientMessages: (state.clientMessages || []).filter(m => m.clientId === clientId),
     financial: undefined, pricingModels: [], financialScenarios: [], activeScenarioId: null,
     chatMessages: []
   };

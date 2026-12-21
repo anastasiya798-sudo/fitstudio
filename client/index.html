@@ -267,6 +267,17 @@
       return <label className="block"><span className="block text-[12px] font-semibold mb-1.5">{label}</span>{children}{error ? <span className="block text-[11px] text-rose-500 mt-1">{error}</span> : hint ? <span className="block text-[11px] muted mt-1">{hint}</span> : null}</label>;
     }
     function Input(props) { return <input {...props} className={'input ' + (props.className || '')} />; }
+    // Свободный ввод номера: не мешаем печатать на мобильной клавиатуре,
+    // форматируем только когда поле теряет фокус.
+    function PhoneInput({ value, onChange, ...props }) {
+      return <Input
+        inputMode="tel" autoComplete="tel" placeholder="+375 (29) 123-45-67"
+        value={value}
+        onChange={e => onChange(e.target.value.replace(/[^\d+()\-\s]/g, '').slice(0, 20))}
+        onBlur={() => onChange(formatPhoneInput(value))}
+        {...props}
+      />;
+    }
     function Select({ children, ...props }) { return <select {...props} className={'input ' + (props.className || '')}>{children}</select>; }
     function Textarea(props) { return <textarea {...props} className={'input ' + (props.className || '')} style={{ minHeight: 88, ...(props.style || {}) }} />; }
     function Toggle({ checked, onChange, label, hint }) {
@@ -458,10 +469,7 @@
                 <div className="text-[12px] muted mt-1">Введите номер телефона, который указан в студии.</div>
                 <div className="mt-4 space-y-3">
                   <Field label="Телефон" hint="Нет номера в базе? Создадим аккаунт автоматически">
-                    <Input inputMode="tel" autoComplete="tel" placeholder="+375 (29) 123-45-67" value={phone}
-                      onChange={e => setPhone(e.target.value.replace(/[^\d+()\-\s]/g, '').slice(0, 20))}
-                      onBlur={() => setPhone(formatPhoneInput(phone))}
-                      onKeyDown={e => { if (e.key === 'Enter') continuePhone(); }} />
+                    <PhoneInput value={phone} onChange={setPhone} onKeyDown={e => { if (e.key === 'Enter') continuePhone(); }} />
                   </Field>
                   {error && <div className="text-[12px] rounded-lg px-3 py-2 flex items-start gap-2" style={{ background: '#fff1f2', color: '#be123c' }}><Icon name="alert-circle" size={14} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
                   {contactsBlock}
@@ -539,24 +547,36 @@
     }
 
     function TrialModal({ open, onClose, defaultPhone = '', push }) {
-      const [f, setF] = useState({ firstName: '', lastName: '', phone: defaultPhone, email: '' });
+      const [f, setF] = useState({ firstName: '', lastName: '', phone: defaultPhone, email: '', contactChannel: 'telegram', contactValue: '', samePhone: true });
       const [busy, setBusy] = useState(false);
       const [done, setDone] = useState(false);
       const [error, setError] = useState('');
-      useEffect(() => { if (open) { setF({ firstName: '', lastName: '', phone: defaultPhone, email: '' }); setDone(false); setError(''); } }, [open]);
+      useEffect(() => { if (open) { setF({ firstName: '', lastName: '', phone: defaultPhone, email: '', contactChannel: 'telegram', contactValue: '', samePhone: true }); setDone(false); setError(''); } }, [open]);
+      const samePhoneApplies = f.contactChannel !== 'instagram';
       const submit = async () => {
         setError('');
         if (!f.firstName.trim() || !isValidPhone(f.phone)) return setError('Укажите имя и корректный телефон');
+        if (!samePhoneApplies && !f.contactValue.trim()) return setError(`Укажите контакт в ${contactLabel(f.contactChannel)}`);
+        const payload = {
+          firstName: f.firstName, lastName: f.lastName, phone: f.phone, email: f.email,
+          contactChannel: f.contactChannel,
+          contactValue: samePhoneApplies && f.samePhone ? f.phone : f.contactValue
+        };
         setBusy(true);
-        try { await apiFetch('/api/public/trial-request', { method: 'POST', body: JSON.stringify(f) }, false); setDone(true); }
+        try { await apiFetch('/api/public/trial-request', { method: 'POST', body: JSON.stringify(payload) }, false); setDone(true); }
         catch (e) { setError(e.message); }
         finally { setBusy(false); }
       };
       return <Modal open={open} onClose={onClose} title={done ? 'Заявка отправлена' : 'Пробное занятие'} subtitle={done ? 'Администратор свяжется с вами' : 'Оставьте контакты — подберём занятие'} icon={done ? 'check-circle-2' : 'sparkles'} size="sm"
         footer={done ? <button className="btn btn-primary" onClick={onClose}>Готово</button> : <><button className="btn" onClick={onClose}>Отмена</button><button className="btn btn-primary" disabled={busy} onClick={submit}>{busy ? 'Отправляем…' : 'Отправить заявку'}</button></>}>
-        {done ? <div className="text-center py-4"><div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-500 flex items-center justify-center mx-auto"><Icon name="check" size={26} /></div><div className="text-[13px] mt-3">Мы получили заявку. Обычно отвечаем в течение дня.</div></div> : <div className="space-y-3">
+        {done ? <div className="text-center py-4"><div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-500 flex items-center justify-center mx-auto"><Icon name="check" size={26} /></div><div className="text-[13px] mt-3">Мы получили заявку и напишем вам в выбранный канал. Обычно отвечаем в течение дня.</div></div> : <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2"><Field label="Имя"><Input value={f.firstName} onChange={e => setF(x => ({ ...x, firstName: e.target.value }))} /></Field><Field label="Фамилия"><Input value={f.lastName} onChange={e => setF(x => ({ ...x, lastName: e.target.value }))} /></Field></div>
-          <Field label="Телефон"><Input inputMode="tel" value={f.phone} onChange={e => setF(x => ({ ...x, phone: formatPhoneInput(e.target.value) }))} /></Field>
+          <Field label="Телефон"><PhoneInput value={f.phone} onChange={v => setF(x => ({ ...x, phone: v }))} /></Field>
+          <Field label="Как с вами связаться?"><Select value={f.contactChannel} onChange={e => setF(x => ({ ...x, contactChannel: e.target.value, samePhone: e.target.value === 'instagram' ? false : x.samePhone }))}>{CONTACT_CHANNELS.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</Select></Field>
+          {samePhoneApplies && <label className="flex items-center gap-2 text-[12px] -mt-1 cursor-pointer"><input type="checkbox" checked={f.samePhone} onChange={e => setF(x => ({ ...x, samePhone: e.target.checked }))} />Использовать этот же номер телефона</label>}
+          <Field label={samePhoneApplies && f.samePhone ? 'Контакт (номер телефона)' : `Контакт в ${contactLabel(f.contactChannel)}`}>
+            <Input value={samePhoneApplies && f.samePhone ? f.phone : f.contactValue} onChange={e => setF(x => ({ ...x, samePhone: false, contactValue: e.target.value }))} placeholder={f.contactChannel === 'instagram' ? '@nickname' : '@nickname или номер'} />
+          </Field>
           <Field label="Email" hint="Необязательно"><Input type="email" value={f.email} onChange={e => setF(x => ({ ...x, email: e.target.value }))} /></Field>
           {error && <div className="text-[12px] text-rose-500 flex items-center gap-1.5"><Icon name="alert-circle" size={14} />{error}</div>}
           <div className="text-[10px] muted">Заявка попадёт в раздел «Лиды» админки. Это не создаёт аккаунт автоматически.</div>
@@ -617,6 +637,7 @@
     function HomeScreen({ state, onGo, onOpenNotifications, act }) {
       const client = state.client;
       const unread = (state.notifications || []).filter(n => !n.read).length;
+      const msgUnread = (state.clientMessages || []).filter(m => m.direction === 'out' && !m.readByClient).length;
       const sub = activeSub(state, client.id) || (state.subscriptions || []).find(s => s.status === 'frozen');
       const plan = sub ? planOf(state, sub.planId) : null;
       const daysLeft = sub && sub.status === 'active' ? Math.max(0, diffDays(todayISO(), sub.endDate)) : null;
@@ -635,10 +656,16 @@
             <div className="text-[12px] muted">{WEEKDAYS_FULL[weekdayIndex(todayISO()) - 1]}, {fmtDate(todayISO())}</div>
             <h1 className="text-[23px] font-semibold leading-tight mt-0.5" style={{ letterSpacing: '-.03em' }}>Привет, {client.firstName} 👋</h1>
           </div>
-          <button className="btn btn-icon relative" onClick={onOpenNotifications} aria-label="Уведомления">
-            <Icon name="bell" size={19} />
-            {unread > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">{unread > 9 ? '9+' : unread}</span>}
-          </button>
+          <div className="flex items-center gap-1">
+            <button className="btn btn-icon relative" onClick={() => onGo('messages')} aria-label="Сообщения">
+              <Icon name="message-circle" size={19} />
+              {msgUnread > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-0.5 rounded-full bg-violet-600 text-white text-[9px] font-bold flex items-center justify-center">{msgUnread > 9 ? '9+' : msgUnread}</span>}
+            </button>
+            <button className="btn btn-icon relative" onClick={onOpenNotifications} aria-label="Уведомления">
+              <Icon name="bell" size={19} />
+              {unread > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">{unread > 9 ? '9+' : unread}</span>}
+            </button>
+          </div>
         </div>
 
         <div className="px-5 space-y-3">
@@ -684,6 +711,45 @@
       </div>;
     }
 
+    // ===== ЭКРАН: СООБЩЕНИЯ =====
+    function MessagesScreen({ state, act, onBack }) {
+      const messages = (state.clientMessages || []).slice().sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      const [text, setText] = useState('');
+      const unread = messages.filter(m => m.direction === 'out' && !m.readByClient).length;
+      const marked = useRef(false);
+      useEffect(() => { if (!marked.current && unread > 0) { marked.current = true; act({ type: 'READ_CLIENT_MESSAGES', opId: uid('op') }); } }, []);
+      const send = async () => {
+        const t = text.trim();
+        if (!t) return;
+        setText('');
+        await act({ type: 'SEND_CLIENT_MESSAGE', text: t, opId: uid('op') });
+      };
+      return <div className="pb-2">
+        <div className="px-5 pt-6 pb-3 flex items-center gap-2">
+          <button className="btn btn-icon" onClick={onBack} aria-label="Назад"><Icon name="arrow-left" size={18} /></button>
+          <div><h1 className="text-[18px] font-semibold leading-tight">Чат со студией</h1><div className="text-[11px] muted">Ответим в рабочее время</div></div>
+        </div>
+        <div className="px-5">
+          <div className="card p-3 space-y-2" style={{ minHeight: 380, maxHeight: 'calc(100vh - 250px)', overflowY: 'auto' }}>
+            {messages.length ? messages.map(m => {
+              const mine = m.direction === 'in';
+              return <div key={m.id} className={'flex ' + (mine ? 'justify-end' : '')}>
+                <div className={'max-w-[82%] rounded-2xl px-3 py-2 text-[12px] leading-relaxed ' + (mine ? 'text-white' : '')} style={mine ? { background: 'var(--accent)' } : { background: 'var(--panel-2)' }}>
+                  <div className="whitespace-pre-wrap">{m.text}</div>
+                  <div className={'text-[9px] mt-1 ' + (mine ? 'text-white/70' : 'muted')}>{fmtDateTime(m.createdAt)}</div>
+                </div>
+              </div>;
+            }) : <div className="text-center text-[12px] muted py-10">Напишите нам — ответим здесь же</div>}
+          </div>
+          <div className="flex gap-2 mt-3">
+            <Input value={text} onChange={e => setText(e.target.value)} placeholder="Сообщение студии…" onKeyDown={e => { if (e.key === 'Enter') send(); }} />
+            <button className="btn btn-primary btn-icon shrink-0" onClick={send} disabled={!text.trim()} aria-label="Отправить"><Icon name="send" size={15} /></button>
+          </div>
+          <div className="text-[10px] muted text-center mt-2">Сообщения видит администратор студии. Это не онлайн-чат с мгновенным ответом.</div>
+        </div>
+      </div>;
+    }
+
     // ===== ЭКРАН: РАСПИСАНИЕ =====
     function ClassCard({ ci, state, onOpen, onAction }) {
       const type = typeOf(state, ci.classTypeId);
@@ -716,11 +782,15 @@
               <div className="text-[12px] muted mt-1 flex items-center gap-1.5">{trainer ? <><Avatar name={trainer.name} color={trainer.color} size={18} />{trainer.name}</> : 'Тренер уточняется'}</div>
             </div>
             <div className="text-right shrink-0">
-              <div className="text-[16px] font-semibold" style={{ color: cancelled || past ? 'var(--muted)' : full && !mine ? '#e11d48' : 'var(--text)' }}>{ci.bookedCount}/{ci.capacity}</div>
-              <div className="text-[9px] muted">мест</div>
+              <div className="text-[17px] font-semibold" style={{ color: cancelled || past ? 'var(--muted)' : full && !mine ? '#e11d48' : 'var(--text)' }}>{Math.max(0, ci.capacity - ci.bookedCount)}</div>
+              <div className="text-[9px] muted">свободно</div>
             </div>
           </div>
           <div className="mt-2.5"><Progress value={ci.bookedCount} max={ci.capacity} color={cancelled || past ? '#cbd5e1' : full ? '#f43f5e' : type.color} height={4} /></div>
+          <div className="flex items-center justify-between mt-1 text-[9px] muted">
+            <span>записано {ci.bookedCount} из {ci.capacity}</span>
+            {full && !cancelled && !past && <span className="font-semibold" style={{ color: '#e11d48' }}>мест нет</span>}
+          </div>
           {actionLabel && <div className="mt-2.5 flex justify-end"><button className={'btn btn-sm ' + (actionTone === 'primary' ? 'btn-primary' : actionTone === 'soft' ? '' : 'btn-ghost')} style={actionTone === 'soft' ? { background: '#fff7ed', borderColor: '#fed7aa', color: '#c2410c' } : undefined} onClick={e => { e.stopPropagation(); onAction(ci); }}>{actionLabel}</button></div>}
         </div>
       </div>;
@@ -979,6 +1049,11 @@
       const [freeze, setFreeze] = useState(null);
       const [busy, setBusy] = useState(false);
       const plans = (state.subscriptionPlans || []).filter(p => p.active !== false);
+      const canBuy = state.settings?.clientAuth?.allowPurchase === true;
+      const buyNotice = <div className="rounded-xl p-3 text-[11px] flex items-start gap-2" style={{ background: '#fffbeb', color: '#92400e' }}>
+        <Icon name="lock" size={14} className="mt-0.5 shrink-0" />
+        <div><b>Покупка через приложение временно недоступна.</b><div className="mt-0.5 opacity-90">Оформите абонемент на ресепшн или свяжитесь со студией.</div></div>
+      </div>;
 
       const buy = async () => {
         if (!pay) return;
@@ -995,6 +1070,7 @@
         return <div>
           <ScreenHeader title="Тарифы" subtitle="Выберите удобный формат" right={<button className="btn btn-sm" onClick={() => setMode('main')}><Icon name="arrow-left" size={14} />Назад</button>} />
           <div className="px-5 space-y-2.5">
+            {!canBuy && buyNotice}
             {plans.map(p => <div key={p.id} className="card p-4" style={{ borderTop: `3px solid ${p.color || 'var(--accent)'}` }}>
               <div className="flex items-start justify-between gap-2"><div><div className="text-[15px] font-semibold">{p.name}</div><div className="text-[11px] muted mt-0.5">{p.description || `${p.durationDays} дней`}</div></div><div className="text-[19px] font-bold whitespace-nowrap">{money(p.price)}</div></div>
               <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] muted">
@@ -1002,7 +1078,7 @@
                 <span className="badge badge-gray"><Icon name="ticket" size={10} />{p.visitsLimit == null ? 'безлимит' : `${p.visitsLimit} визитов`}</span>
                 {p.freezeAllowed && <span className="badge badge-sky"><Icon name="snowflake" size={10} />заморозка {p.freezeDaysMax} дн.</span>}
               </div>
-              <button className="btn btn-primary w-full mt-3" onClick={() => setPay({ plan: p })}><Icon name="credit-card" size={14} />Купить</button>
+              {canBuy && <button className="btn btn-primary w-full mt-3" onClick={() => setPay({ plan: p })}><Icon name="credit-card" size={14} />Купить</button>}
             </div>)}
             {!plans.length && <EmptyState icon="credit-card" title="Тарифы не настроены" text="Администратор студии ещё не добавил тарифы." />}
           </div>
@@ -1202,7 +1278,8 @@
         bookings: <BookingsScreen state={state} act={act} push={push} goSchedule={() => setScreen('schedule')} />,
         subscription: <SubscriptionScreen state={state} act={act} push={push} />,
         profile: <ProfileScreen state={state} act={act} push={push} onLogout={onLogout} />,
-        notifications: <NotificationsScreen state={state} act={act} />
+        notifications: <NotificationsScreen state={state} act={act} />,
+        messages: <MessagesScreen state={state} act={act} onBack={() => setScreen('home')} />
       };
       return <div className="portal-shell">
         <div key={screen} className="fade-in" style={{ paddingBottom: 84 }}>{screens[screen]}</div>

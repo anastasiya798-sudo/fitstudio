@@ -36,7 +36,7 @@ router.post('/login', asyncRoute(async (req, res) => {
 router.get('/client-config', asyncRoute(async (req, res) => {
   await ensureState();
   const cfg = clientAuthSettings(getState());
-  res.json({ data: { ...cfg, studioName: getState().meta?.studioName || 'FitStudio', demoCode: config.isProd ? null : config.demoCode, lanUrl: lanUrl(), lanUrls: lanUrls() } });
+  res.json({ data: { ...cfg, studioName: getState().meta?.studioName || 'FitStudio', demoCode: config.isProd ? null : config.demoCode, lanUrl: lanUrl(), lanUrls: lanUrls(), publicUrl: config.ngrokDomain ? `https://${config.ngrokDomain}/client` : null } });
 }));
 
 // Имитация отправки кода. Канал (SMS/Viber/Telegram) настраивается в админке.

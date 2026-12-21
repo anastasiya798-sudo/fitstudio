@@ -5,6 +5,7 @@ const { asyncRoute } = require('../async');
 const { ensureState, getState, applyAction, eventsSince } = require('../state');
 const { sanitizeAction, actorFromRequest } = require('../security');
 const { scopeStateForClient } = require('../scope');
+const { syncUsersFromState } = require('../userSync');
 const { broadcastStaffAction, broadcastClientInvalidate, onlineUsers } = require('../ws');
 const { forbidden, badRequest } = require('../errors');
 
@@ -40,6 +41,7 @@ router.post('/actions', authenticate, asyncRoute(async (req, res) => {
     broadcastStaffAction({ action: result.action, seq: result.seq, actor, sourceTabId: req.body?.sourceTabId || null });
     broadcastClientInvalidate({ seq: result.seq, reason: result.action.type });
   }
+  if (result.changed && action.collection === 'users') await syncUsersFromState(getState());
   res.json({ data: { changed: result.changed, seq: result.seq || null, action: result.action, revision: result.state?.meta?.revision || null } });
 }));
 

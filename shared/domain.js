@@ -672,7 +672,7 @@ function createSeed(now = new Date()) {
     workingHours: { start: '07:00', end: '22:00' },
     timezone: 'Europe/Minsk',
     currency: 'р',
-    clientAuth: { verification: 'none', allowRegistration: true, contactTelegram: '', contactInstagram: '', cancelBeforeHours: 3 },
+    clientAuth: { verification: 'none', allowRegistration: true, allowPurchase: false, contactTelegram: '', contactInstagram: '', cancelBeforeHours: 3 },
     notifications: { expiringSub: true, classReminder: true, birthday: true, sleeping: true },
     autoCampaigns: { birthday: true, expiring: true, sleeping: true, winback: false },
     integrations: { sms: false, whatsapp: false, telegram: false, erp: false, acquiring: false },
@@ -686,6 +686,10 @@ function createSeed(now = new Date()) {
     settings, users, halls, trainers, classTypes, classTemplates, classInstances, clients,
     subscriptionPlans, subscriptions, bookings, visits, payments, leads, campaigns, promoCodes,
     notifications, reviews: makeReviewsFromVisits({ visits, classInstances, bookings, clients, trainers }), broadcasts: [],
+    clientMessages: [
+      { id: 'cm1', clientId: 'cl1', direction: 'in', text: 'Здравствуйте! Можно перенести занятие на вечер?', createdAt: new Date(Date.now() - 7200000).toISOString(), readByAdmin: true, readByClient: true },
+      { id: 'cm2', clientId: 'cl1', direction: 'out', text: 'Добрый день! Да, конечно — выберите новое время в расписании.', createdAt: new Date(Date.now() - 5400000).toISOString(), readByAdmin: true, readByClient: true }
+    ],
     dictionaries: createDictionaries(),
     financial: createFinancialSeed(today),
     pricingModels: [
@@ -887,19 +891,24 @@ const PERMS = {
   'analytics.view': ['director', 'admin'],
   'analytics.full': ['director'],
   'settings.view': ['director'],
-  'users.manage': ['director'],
+  'users.manage': ['director', 'admin'],
   'portal.view': ['client']
 };
 function can(roleOrUser, perm) {
   const role = typeof roleOrUser === 'string' ? roleOrUser : roleOrUser?.role;
   if (!role) return false;
+  // Индивидуальные разрешения/запреты поверх роли.
+  if (typeof roleOrUser === 'object' && roleOrUser) {
+    if ((roleOrUser.revokes || []).includes(perm)) return false;
+    if ((roleOrUser.grants || []).includes(perm)) return true;
+  }
   if (perm.startsWith('nav.')) {
     const sec = perm.slice(4);
     if (sec === 'dashboard') return ['director', 'admin', 'trainer'].includes(role);
     if (sec === 'schedule') return ['director', 'admin', 'trainer', 'client'].includes(role);
     if (sec === 'finance') return ['director', 'admin', 'accountant'].includes(role);
     if (sec === 'dictionaries') return role === 'director';
-    if (sec === 'settings') return role === 'director';
+    if (sec === 'settings') return ['director', 'admin'].includes(role);
     if (sec === 'portal') return role === 'client';
     if (sec === 'trainers') return ['director', 'admin'].includes(role);
     if (sec === 'clients') return ['director', 'admin', 'trainer'].includes(role);
@@ -912,7 +921,7 @@ function can(roleOrUser, perm) {
 }
 
 // ===== STORE / REDUCER =====
-const COLLECTIONS = new Set(['users', 'halls', 'trainers', 'classTypes', 'classTemplates', 'classInstances', 'clients', 'subscriptionPlans', 'subscriptions', 'bookings', 'visits', 'payments', 'leads', 'campaigns', 'promoCodes', 'notifications', 'chatMessages', 'pricingModels', 'reviews', 'broadcasts']);
+const COLLECTIONS = new Set(['users', 'halls', 'trainers', 'classTypes', 'classTemplates', 'classInstances', 'clients', 'subscriptionPlans', 'subscriptions', 'bookings', 'visits', 'payments', 'leads', 'campaigns', 'promoCodes', 'notifications', 'chatMessages', 'pricingModels', 'reviews', 'broadcasts', 'clientMessages']);
 function upsertArr(arr, item) {
   const list = arr || [];
   const i = list.findIndex(x => x.id === item.id);
@@ -982,6 +991,25 @@ function broadcastRecipients(state, audience) {
     if (audience === 'expiring') return state.subscriptions.some(s => s.clientId === c.id && s.status === 'active' && s.endDate >= todayISO() && diffDays(todayISO(), s.endDate) <= 7);
     if (audience === 'birthday') { const d = parseISO(c.birthDate); return d && d.getMonth() === parseISO(todayISO()).getMonth(); }
     if (audience === 'sleeping') return clientStatus(state, c) === 'sleeping';
+    return true;
+  });
+}
+const SEGMENTS = [
+  { id: 'active', name: 'Все активные', icon: 'users', desc: 'Клиенты с активным абонементом' },
+  { id: 'sleeping', name: 'Спящие', icon: 'moon', desc: 'Абонемент есть, но > 30 дней без визита' },
+  { id: 'churned_90d', name: 'Churned 90 дней', icon: 'user-minus', desc: 'Абонемент истёк и не продлён' },
+  { id: 'expiring', name: 'Истекает на этой неделе', icon: 'clock-alert', desc: 'Активные до 7 дней' },
+  { id: 'birthday', name: 'День рождения в месяце', icon: 'cake', desc: 'Дни рождения текущего месяца' },
+  { id: 'unlimited', name: 'Купили безлимит', icon: 'infinity', desc: 'Действующий безлимитный абонемент' }
+];
+function segmentClients(state, seg) {
+  return state.clients.filter(c => {
+    if (seg === 'active') return clientStatus(state, c) === 'active';
+    if (seg === 'sleeping') return clientStatus(state, c) === 'sleeping';
+    if (seg === 'churned_90d') return clientStatus(state, c) === 'churned';
+    if (seg === 'expiring') return state.subscriptions.some(s => s.clientId === c.id && s.status === 'active' && s.endDate >= todayISO() && diffDays(todayISO(), s.endDate) <= 7);
+    if (seg === 'birthday') return c.birthDate && parseISO(c.birthDate).getMonth() === parseISO(todayISO()).getMonth();
+    if (seg === 'unlimited') return state.subscriptions.some(s => s.clientId === c.id && s.status === 'active' && s.endDate >= todayISO() && s.visitsTotal == null);
     return true;
   });
 }
@@ -1270,12 +1298,17 @@ function reducer(state, action) {
       const lead = {
         id: action.leadId || uid('l'), firstName, lastName: String(action.lastName || '').trim(),
         phone: action.phone || '', email: action.email || '', source: 'site', status: 'new',
+        contactChannel: ['telegram', 'instagram', 'viber', 'whatsapp', 'sms'].includes(action.contactChannel) ? action.contactChannel : 'telegram',
+        contactValue: String(action.contactValue || action.phone || '').trim(),
         stageHistory: [{ stage: 'new', at: action.at || nowISO() }], assignedTo: 'u_admin',
         nextActionDate: todayISO(), nextAction: 'Позвонить', trialBookedAt: null,
         notes: 'Заявка на пробное с клиентского портала'
       };
       let next = { ...state, leads: [...state.leads, lead] };
-      next = addNotifications(next, action, [{ userId: 'u_admin', type: 'new_lead', text: `Заявка на пробное: ${firstName} ${lead.lastName} · ${lead.phone}`, link: '#leads' }]);
+      next = addNotifications(next, action, [
+        { userId: 'u_admin', type: 'new_lead', text: `Заявка на пробное: ${firstName} ${lead.lastName} · ${lead.contactValue || lead.phone}`, link: '#leads' },
+        { userId: 'u_director', type: 'new_lead', text: `Заявка на пробное: ${firstName} ${lead.lastName} · ${lead.contactValue || lead.phone}`, link: '#leads' }
+      ]);
       return commit(next, {}, action);
     }
     case 'REGISTER_CLIENT': {
@@ -1336,6 +1369,24 @@ function reducer(state, action) {
         ...state, subscriptions: subs, visits: [...state.visits, visit],
         bookings: state.bookings.map(b => b.id === booking.id ? { ...b, status: action.late ? 'late' : 'attended', attendedAt: action.at || nowISO() } : b)
       }, action);
+    }
+    case 'CORRECT_ATTENDANCE': {
+      const booking = state.bookings.find(b => b.id === action.bookingId);
+      const target = action.status;
+      if (!booking || !['attended', 'late', 'missed'].includes(target)) return state;
+      const ci = state.classInstances.find(c => c.id === booking.classInstanceId);
+      const existing = state.visits.filter(v => v.classInstanceId === booking.classInstanceId && v.clientId === booking.clientId).sort((a, b) => new Date(b.checkInAt) - new Date(a.checkInAt))[0];
+      let visits = existing ? state.visits.filter(v => v.id !== existing.id) : state.visits;
+      let subs = state.subscriptions;
+      if (existing?.subscriptionId) subs = subs.map(s => s.id === existing.subscriptionId ? { ...s, visitsUsed: Math.max(0, s.visitsUsed - 1) } : s);
+      if (target !== 'missed') {
+        const sub = subs.find(s => s.clientId === booking.clientId && s.status === 'active' && s.endDate >= todayISO());
+        const visit = { id: action.visitId || uid('v'), clientId: booking.clientId, subscriptionId: sub?.id || null, checkInAt: action.at || nowISO(), type: 'class', classInstanceId: booking.classInstanceId, trainerId: ci?.trainerId || null, corrected: true };
+        visits = [...visits, visit];
+        if (sub && sub.visitsTotal != null) subs = subs.map(s => s.id === sub.id ? { ...s, visitsUsed: Math.min(s.visitsTotal, s.visitsUsed + 1) } : s);
+        else if (sub) subs = subs.map(s => s.id === sub.id ? { ...s, visitsUsed: s.visitsUsed + 1 } : s);
+      }
+      return commit(state, { ...state, visits, subscriptions: subs, bookings: state.bookings.map(b => b.id === booking.id ? { ...b, status: target, attendedAt: target === 'missed' ? null : (action.at || nowISO()), correctedAt: action.at || nowISO() } : b) }, action);
     }
     case 'MARK_NO_SHOW': {
       const booking = state.bookings.find(b => b.id === action.bookingId);
@@ -1428,8 +1479,26 @@ function reducer(state, action) {
     case 'SEND_CAMPAIGN': {
       const cmp = action.campaign;
       if (!cmp) return state;
-      let next = { ...state, campaigns: upsertArr(state.campaigns, cmp) };
-      next = addNotifications(next, action, [{ userId: 'u_admin', type: 'campaign', text: `Кампания «${cmp.name}»: отправлено ${cmp.sentCount} сообщений`, link: '#marketing' }]);
+      const recipients = segmentClients(state, cmp.targetSegment);
+      const personalize = c => String(cmp.message || '')
+        .replaceAll('{name}', `${c.lastName || ''} ${c.firstName || ''}`.trim())
+        .replaceAll('{subscription_end}', (() => { const s = activeSub(state, c.id); return s ? fmtDateShort(s.endDate) : ''; })());
+      const record = { ...cmp, sentCount: recipients.length };
+      let next = { ...state, campaigns: upsertArr(state.campaigns, record) };
+      if (cmp.channel === 'app_push') {
+        const notifs = recipients.map(c => ({
+          id: `n_cmp_${cmp.id}_${c.id}`, ...notifTargetForClient(state, c.id), type: 'broadcast', kind: 'news',
+          title: cmp.name, text: personalize(c), broadcastId: 'cmp_' + cmp.id, link: '#client/home', read: false, createdAt: action.at || nowISO()
+        }));
+        next = { ...next, notifications: [...notifs, ...next.notifications] };
+      } else if (cmp.channel === 'client_chat') {
+        const msgs = recipients.map(c => ({
+          id: `cm_cmp_${cmp.id}_${c.id}`, clientId: c.id, direction: 'out', text: personalize(c),
+          createdAt: action.at || nowISO(), readByAdmin: true, readByClient: false, authorId: action.actorId || null
+        }));
+        next = { ...next, clientMessages: [...(next.clientMessages || []), ...msgs] };
+      }
+      next = addNotifications(next, action, [{ userId: 'u_admin', type: 'campaign', text: `Кампания «${cmp.name}» (${cmp.channel}): ${recipients.length} получателей`, link: '#marketing' }]);
       return commit(next, {}, action);
     }
     case 'REFUND_PAYMENT': {
@@ -1443,10 +1512,38 @@ function reducer(state, action) {
     case 'ADD_CHAT_MESSAGE': {
       return commit(state, { ...state, chatMessages: [...(state.chatMessages || []), action.message] }, action);
     }
+    case 'SEND_CLIENT_MESSAGE': {
+      const c = state.clients.find(x => x.id === action.clientId);
+      const text = String(action.text || '').trim().slice(0, 2000);
+      if (!c || !text) return state;
+      const direction = action.direction === 'out' ? 'out' : 'in';
+      const msg = {
+        id: action.messageId || uid('cm'), clientId: c.id, direction, text,
+        createdAt: action.at || nowISO(), readByAdmin: direction === 'out', readByClient: direction === 'in',
+        authorId: action.actorId || null
+      };
+      let next = { ...state, clientMessages: [...(state.clientMessages || []), msg] };
+      if (direction === 'in') {
+        next = addNotifications(next, action, [
+          { userId: 'u_admin', type: 'client_message', text: `Сообщение от ${clientName(c)}: ${text.slice(0, 70)}`, link: `#clients/${c.id}?tab=messages` },
+          { userId: 'u_director', type: 'client_message', text: `Сообщение от ${clientName(c)}: ${text.slice(0, 70)}`, link: `#clients/${c.id}?tab=messages` }
+        ]);
+      } else {
+        next = addNotifications(next, action, [{ ...notifTargetForClient(state, c.id), type: 'message', title: 'Сообщение от студии', text, link: '#client/messages' }]);
+      }
+      return commit(next, {}, action);
+    }
+    case 'READ_CLIENT_MESSAGES': {
+      const cid = action.clientId;
+      if (!cid) return state;
+      const side = action.side === 'admin' ? 'readByAdmin' : 'readByClient';
+      return commit(state, { ...state, clientMessages: (state.clientMessages || []).map(m => m.clientId === cid && !m[side] ? { ...m, [side]: true } : m) }, action);
+    }
     case 'SCAN_EVENTS': {
       const today = action.today || todayISO(), at = action.at || nowISO();
       const exists = id => state.notifications.some(n => n.id === id);
       const list = [];
+      const autoCamp = state.settings.autoCampaigns || {};
       if (state.settings.notifications.expiringSub) {
         state.subscriptions.filter(s => s.status === 'active' && s.endDate >= today).forEach(s => {
           const days = diffDays(today, s.endDate);
@@ -1456,7 +1553,7 @@ function reducer(state, action) {
               const cl = state.clients.find(c => c.id === s.clientId);
               list.push({ id, userId: 'u_admin', type: 'sub_expiring', text: `Абонемент ${clientName(cl)} истекает через ${days} ${plural(days, 'день', 'дня', 'дней')}`, link: `#clients/${s.clientId}?tab=subs`, createdAt: at, read: false });
               const cid = `n_client_sub_${s.id}_${days}`;
-              if (!exists(cid)) list.push({ id: cid, ...notifTargetForClient(state, s.clientId), type: 'sub_expiring', title: 'Абонемент истекает', text: `Абонемент истекает через ${days} ${plural(days, 'день', 'дня', 'дней')}. Продлите, чтобы не потерять место в группе.`, link: '#client/subscription', createdAt: at, read: false });
+              if (autoCamp.expiring && !exists(cid)) list.push({ id: cid, ...notifTargetForClient(state, s.clientId), type: 'sub_expiring', title: 'Абонемент истекает', text: `Абонемент истекает через ${days} ${plural(days, 'день', 'дня', 'дней')}. Продлите, чтобы не потерять место в группе.`, link: '#client/subscription', createdAt: at, read: false });
             }
           }
         });
@@ -1467,7 +1564,7 @@ function reducer(state, action) {
           if (d !== false) {
             const id = `n_auto_bday_${c.id}_${today.slice(0, 7)}`;
             if (!exists(id)) list.push({ id, userId: 'u_admin', type: 'birthday', text: `День рождения у ${clientName(c)}${d === 0 ? ' сегодня' : ` через ${d} дн.`}`, link: `#clients/${c.id}`, createdAt: at, read: false });
-            if (d === 0) {
+            if (d === 0 && autoCamp.birthday) {
               const cid = `n_client_bday_${c.id}_${today.slice(0, 4)}`;
               if (!exists(cid)) list.push({ id: cid, ...notifTargetForClient(state, c.id), type: 'birthday', title: 'С днём рождения!', text: `${c.firstName}, с днём рождения! Дарим скидку 10% на продление абонемента 🎁`, link: '#client/subscription', createdAt: at, read: false });
             }
@@ -1478,6 +1575,22 @@ function reducer(state, action) {
         state.clients.filter(c => clientStatus(state, c) === 'sleeping').slice(0, 6).forEach(c => {
           const id = `n_auto_sleep_${c.id}_${today.slice(0, 7)}`;
           if (!exists(id)) list.push({ id, userId: 'u_admin', type: 'sleeping', text: `Спящий клиент: ${clientName(c)} · больше 30 дней без визита`, link: `#clients/${c.id}`, createdAt: at, read: false });
+        });
+      }
+      if (autoCamp.sleeping) {
+        state.clients.filter(c => clientStatus(state, c) === 'sleeping').forEach(c => {
+          const id = `n_client_sleep_${c.id}_${today.slice(0, 7)}`;
+          if (!exists(id)) list.push({ id, ...notifTargetForClient(state, c.id), type: 'winback', kind: 'news', title: 'Мы скучаем 💜', text: `${c.firstName}, вы давно не были в студии. Запишитесь на ближайшее занятие — будем рады видеть!`, link: '#client/schedule', createdAt: at, read: false });
+        });
+      }
+      if (autoCamp.winback) {
+        state.clients.forEach(c => {
+          const subs = state.subscriptions.filter(s => s.clientId === c.id);
+          if (subs.some(s => s.status === 'active' && s.endDate >= today)) return;
+          const last = subs.slice().sort((a, b) => String(b.endDate).localeCompare(String(a.endDate)))[0];
+          if (!last || last.endDate >= addDays(today, -60)) return;
+          const id = `n_client_winback_${c.id}_${last.endDate}`;
+          if (!exists(id)) list.push({ id, ...notifTargetForClient(state, c.id), type: 'winback', kind: 'discount', title: 'Возвращайтесь!', text: `${c.firstName}, дарим скидку на новый абонемент. Выберите тариф и возвращайтесь к нам 💜`, link: '#client/subscription', createdAt: at, read: false });
         });
       }
       let next = { ...state };
@@ -1621,7 +1734,8 @@ function createDictionaries() {
     ],
     marketingChannels: [
       { id: 'sms', name: 'SMS', icon: 'message-square', cost: 3 }, { id: 'email', name: 'Email', icon: 'mail', cost: 0.2 },
-      { id: 'whatsapp', name: 'WhatsApp', icon: 'message-circle', cost: 1 }, { id: 'telegram', name: 'Telegram', icon: 'send', cost: 0 }
+      { id: 'whatsapp', name: 'WhatsApp', icon: 'message-circle', cost: 1 }, { id: 'telegram', name: 'Telegram', icon: 'send', cost: 0 },
+      { id: 'app_push', name: 'Уведомление в приложение', icon: 'bell', cost: 0 }, { id: 'client_chat', name: 'Чат клиенту в приложении', icon: 'message-circle', cost: 0 }
     ],
     documentTypes: [
       { id: 'act', name: 'Акт выполненных работ', icon: 'file-check' }, { id: 'invoice', name: 'Счёт на оплату', icon: 'file-text' },
@@ -1908,5 +2022,5 @@ function taxComparison(state, result) {
 
 // Экспорт для Node.js (на сервере).
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { TOKENS_KEY, API_BASE, SERVER_MODE, SCHEMA_VERSION, DEMO_PASSWORD, DEMO_PASSWORD_HASH, DAY_MS, WEEKDAYS_SHORT, WEEKDAYS_FULL, MONTHS, MONTHS_SHORT, MONTHS_GEN, cx, pad2, clamp, sum, uniq, pct, isoDate, parseISO, todayISO, nowISO, addDays, diffDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, monthKey, monthLabel, fmtDate, fmtDateShort, fmtDateTime, fmtTime, money, compactMoney, initials, plural, normalizePhone, byPhoneDigits, isValidPhone, isValidEmail, phoneDigits, formatPhoneInput, timeToMin, minToTime, rangesOverlap, weekdayKey, weekdayIndex, uid, opId, mulberry32, pick, ri, weighted, downloadFile, toCSV, readFileAsText, useDebounced, useMedia, useCountUp, useHashRoute, navigate, openDrawer, closeDrawer, overlayStack, useEscape, CLIENT_STATUS, SUB_STATUS, BOOKING_STATUS, LEAD_STAGES, SOURCES, sourceLabel, createSeed, makeReviewsFromVisits, clientName, trainerName, hallName, typeOf, planOf, trainerOf, clientOf, trainerRatingStats, trainerReviewForVisit, activeSubs, activeSub, lastVisitOf, clientLTV, clientStatus, classBookings, classInfo, classStatusMeta, findScheduleConflict, monthKeys, weekKeys, isBirthdaySoon, ROLE_META, PERMS, can, COLLECTIONS, upsertArr, removeArr, commit, mergeSettings, getDeep, setDeep, notificationFor, addNotifications, userForClient, notifTargetForClient, broadcastRecipients, clientSubscriptionGate, reducer, loadInitialState, createDictionaries, dictList, dictName, createFinancialSeed, annuityPayment, loanSchedule, financialModel, taxComparison };
+  module.exports = { TOKENS_KEY, API_BASE, SERVER_MODE, SCHEMA_VERSION, DEMO_PASSWORD, DEMO_PASSWORD_HASH, DAY_MS, WEEKDAYS_SHORT, WEEKDAYS_FULL, MONTHS, MONTHS_SHORT, MONTHS_GEN, cx, pad2, clamp, sum, uniq, pct, isoDate, parseISO, todayISO, nowISO, addDays, diffDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, monthKey, monthLabel, fmtDate, fmtDateShort, fmtDateTime, fmtTime, money, compactMoney, initials, plural, normalizePhone, byPhoneDigits, isValidPhone, isValidEmail, phoneDigits, formatPhoneInput, timeToMin, minToTime, rangesOverlap, weekdayKey, weekdayIndex, uid, opId, mulberry32, pick, ri, weighted, downloadFile, toCSV, readFileAsText, useDebounced, useMedia, useCountUp, useHashRoute, navigate, openDrawer, closeDrawer, overlayStack, useEscape, CLIENT_STATUS, SUB_STATUS, BOOKING_STATUS, LEAD_STAGES, SOURCES, sourceLabel, createSeed, makeReviewsFromVisits, clientName, trainerName, hallName, typeOf, planOf, trainerOf, clientOf, trainerRatingStats, trainerReviewForVisit, activeSubs, activeSub, lastVisitOf, clientLTV, clientStatus, classBookings, classInfo, classStatusMeta, findScheduleConflict, monthKeys, weekKeys, isBirthdaySoon, ROLE_META, PERMS, can, COLLECTIONS, upsertArr, removeArr, commit, mergeSettings, getDeep, setDeep, notificationFor, addNotifications, userForClient, notifTargetForClient, broadcastRecipients, SEGMENTS, segmentClients, clientSubscriptionGate, reducer, loadInitialState, createDictionaries, dictList, dictName, createFinancialSeed, annuityPayment, loanSchedule, financialModel, taxComparison };
 }

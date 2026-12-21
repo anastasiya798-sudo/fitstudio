@@ -853,7 +853,7 @@
         workingHours: { start: '07:00', end: '22:00' },
         timezone: 'Europe/Minsk',
         currency: 'р',
-        clientAuth: { verification: 'none', allowRegistration: true, contactTelegram: '', contactInstagram: '', cancelBeforeHours: 3 },
+        clientAuth: { verification: 'none', allowRegistration: true, allowPurchase: false, contactTelegram: '', contactInstagram: '', cancelBeforeHours: 3 },
         notifications: { expiringSub: true, classReminder: true, birthday: true, sleeping: true },
         autoCampaigns: { birthday: true, expiring: true, sleeping: true, winback: false },
         integrations: { sms: false, whatsapp: false, telegram: false, erp: false, acquiring: false },
@@ -867,6 +867,10 @@
         settings, users, halls, trainers, classTypes, classTemplates, classInstances, clients,
         subscriptionPlans, subscriptions, bookings, visits, payments, leads, campaigns, promoCodes,
         notifications, reviews: makeReviewsFromVisits({ visits, classInstances, bookings, clients, trainers }), broadcasts: [],
+        clientMessages: [
+          { id: 'cm1', clientId: 'cl1', direction: 'in', text: 'Здравствуйте! Можно перенести занятие на вечер?', createdAt: new Date(Date.now() - 7200000).toISOString(), readByAdmin: true, readByClient: true },
+          { id: 'cm2', clientId: 'cl1', direction: 'out', text: 'Добрый день! Да, конечно — выберите новое время в расписании.', createdAt: new Date(Date.now() - 5400000).toISOString(), readByAdmin: true, readByClient: true }
+        ],
         dictionaries: createDictionaries(),
         financial: createFinancialSeed(today),
         pricingModels: [
@@ -1068,19 +1072,24 @@
       'analytics.view': ['director', 'admin'],
       'analytics.full': ['director'],
       'settings.view': ['director'],
-      'users.manage': ['director'],
+      'users.manage': ['director', 'admin'],
       'portal.view': ['client']
     };
     function can(roleOrUser, perm) {
       const role = typeof roleOrUser === 'string' ? roleOrUser : roleOrUser?.role;
       if (!role) return false;
+      // Индивидуальные разрешения/запреты поверх роли.
+      if (typeof roleOrUser === 'object' && roleOrUser) {
+        if ((roleOrUser.revokes || []).includes(perm)) return false;
+        if ((roleOrUser.grants || []).includes(perm)) return true;
+      }
       if (perm.startsWith('nav.')) {
         const sec = perm.slice(4);
         if (sec === 'dashboard') return ['director', 'admin', 'trainer'].includes(role);
         if (sec === 'schedule') return ['director', 'admin', 'trainer', 'client'].includes(role);
         if (sec === 'finance') return ['director', 'admin', 'accountant'].includes(role);
         if (sec === 'dictionaries') return role === 'director';
-        if (sec === 'settings') return role === 'director';
+        if (sec === 'settings') return ['director', 'admin'].includes(role);
         if (sec === 'portal') return role === 'client';
         if (sec === 'trainers') return ['director', 'admin'].includes(role);
         if (sec === 'clients') return ['director', 'admin', 'trainer'].includes(role);
@@ -1093,7 +1102,7 @@
     }
 
     // ===== STORE / REDUCER =====
-    const COLLECTIONS = new Set(['users', 'halls', 'trainers', 'classTypes', 'classTemplates', 'classInstances', 'clients', 'subscriptionPlans', 'subscriptions', 'bookings', 'visits', 'payments', 'leads', 'campaigns', 'promoCodes', 'notifications', 'chatMessages', 'pricingModels', 'reviews', 'broadcasts']);
+    const COLLECTIONS = new Set(['users', 'halls', 'trainers', 'classTypes', 'classTemplates', 'classInstances', 'clients', 'subscriptionPlans', 'subscriptions', 'bookings', 'visits', 'payments', 'leads', 'campaigns', 'promoCodes', 'notifications', 'chatMessages', 'pricingModels', 'reviews', 'broadcasts', 'clientMessages']);
     function upsertArr(arr, item) {
       const list = arr || [];
       const i = list.findIndex(x => x.id === item.id);
@@ -1163,6 +1172,25 @@
         if (audience === 'expiring') return state.subscriptions.some(s => s.clientId === c.id && s.status === 'active' && s.endDate >= todayISO() && diffDays(todayISO(), s.endDate) <= 7);
         if (audience === 'birthday') { const d = parseISO(c.birthDate); return d && d.getMonth() === parseISO(todayISO()).getMonth(); }
         if (audience === 'sleeping') return clientStatus(state, c) === 'sleeping';
+        return true;
+      });
+    }
+    const SEGMENTS = [
+      { id: 'active', name: 'Все активные', icon: 'users', desc: 'Клиенты с активным абонементом' },
+      { id: 'sleeping', name: 'Спящие', icon: 'moon', desc: 'Абонемент есть, но > 30 дней без визита' },
+      { id: 'churned_90d', name: 'Churned 90 дней', icon: 'user-minus', desc: 'Абонемент истёк и не продлён' },
+      { id: 'expiring', name: 'Истекает на этой неделе', icon: 'clock-alert', desc: 'Активные до 7 дней' },
+      { id: 'birthday', name: 'День рождения в месяце', icon: 'cake', desc: 'Дни рождения текущего месяца' },
+      { id: 'unlimited', name: 'Купили безлимит', icon: 'infinity', desc: 'Действующий безлимитный абонемент' }
+    ];
+    function segmentClients(state, seg) {
+      return state.clients.filter(c => {
+        if (seg === 'active') return clientStatus(state, c) === 'active';
+        if (seg === 'sleeping') return clientStatus(state, c) === 'sleeping';
+        if (seg === 'churned_90d') return clientStatus(state, c) === 'churned';
+        if (seg === 'expiring') return state.subscriptions.some(s => s.clientId === c.id && s.status === 'active' && s.endDate >= todayISO() && diffDays(todayISO(), s.endDate) <= 7);
+        if (seg === 'birthday') return c.birthDate && parseISO(c.birthDate).getMonth() === parseISO(todayISO()).getMonth();
+        if (seg === 'unlimited') return state.subscriptions.some(s => s.clientId === c.id && s.status === 'active' && s.endDate >= todayISO() && s.visitsTotal == null);
         return true;
       });
     }
@@ -1451,12 +1479,17 @@
           const lead = {
             id: action.leadId || uid('l'), firstName, lastName: String(action.lastName || '').trim(),
             phone: action.phone || '', email: action.email || '', source: 'site', status: 'new',
+            contactChannel: ['telegram', 'instagram', 'viber', 'whatsapp', 'sms'].includes(action.contactChannel) ? action.contactChannel : 'telegram',
+            contactValue: String(action.contactValue || action.phone || '').trim(),
             stageHistory: [{ stage: 'new', at: action.at || nowISO() }], assignedTo: 'u_admin',
             nextActionDate: todayISO(), nextAction: 'Позвонить', trialBookedAt: null,
             notes: 'Заявка на пробное с клиентского портала'
           };
           let next = { ...state, leads: [...state.leads, lead] };
-          next = addNotifications(next, action, [{ userId: 'u_admin', type: 'new_lead', text: `Заявка на пробное: ${firstName} ${lead.lastName} · ${lead.phone}`, link: '#leads' }]);
+          next = addNotifications(next, action, [
+            { userId: 'u_admin', type: 'new_lead', text: `Заявка на пробное: ${firstName} ${lead.lastName} · ${lead.contactValue || lead.phone}`, link: '#leads' },
+            { userId: 'u_director', type: 'new_lead', text: `Заявка на пробное: ${firstName} ${lead.lastName} · ${lead.contactValue || lead.phone}`, link: '#leads' }
+          ]);
           return commit(next, {}, action);
         }
         case 'REGISTER_CLIENT': {
@@ -1517,6 +1550,24 @@
             ...state, subscriptions: subs, visits: [...state.visits, visit],
             bookings: state.bookings.map(b => b.id === booking.id ? { ...b, status: action.late ? 'late' : 'attended', attendedAt: action.at || nowISO() } : b)
           }, action);
+        }
+        case 'CORRECT_ATTENDANCE': {
+          const booking = state.bookings.find(b => b.id === action.bookingId);
+          const target = action.status;
+          if (!booking || !['attended', 'late', 'missed'].includes(target)) return state;
+          const ci = state.classInstances.find(c => c.id === booking.classInstanceId);
+          const existing = state.visits.filter(v => v.classInstanceId === booking.classInstanceId && v.clientId === booking.clientId).sort((a, b) => new Date(b.checkInAt) - new Date(a.checkInAt))[0];
+          let visits = existing ? state.visits.filter(v => v.id !== existing.id) : state.visits;
+          let subs = state.subscriptions;
+          if (existing?.subscriptionId) subs = subs.map(s => s.id === existing.subscriptionId ? { ...s, visitsUsed: Math.max(0, s.visitsUsed - 1) } : s);
+          if (target !== 'missed') {
+            const sub = subs.find(s => s.clientId === booking.clientId && s.status === 'active' && s.endDate >= todayISO());
+            const visit = { id: action.visitId || uid('v'), clientId: booking.clientId, subscriptionId: sub?.id || null, checkInAt: action.at || nowISO(), type: 'class', classInstanceId: booking.classInstanceId, trainerId: ci?.trainerId || null, corrected: true };
+            visits = [...visits, visit];
+            if (sub && sub.visitsTotal != null) subs = subs.map(s => s.id === sub.id ? { ...s, visitsUsed: Math.min(s.visitsTotal, s.visitsUsed + 1) } : s);
+            else if (sub) subs = subs.map(s => s.id === sub.id ? { ...s, visitsUsed: s.visitsUsed + 1 } : s);
+          }
+          return commit(state, { ...state, visits, subscriptions: subs, bookings: state.bookings.map(b => b.id === booking.id ? { ...b, status: target, attendedAt: target === 'missed' ? null : (action.at || nowISO()), correctedAt: action.at || nowISO() } : b) }, action);
         }
         case 'MARK_NO_SHOW': {
           const booking = state.bookings.find(b => b.id === action.bookingId);
@@ -1609,8 +1660,26 @@
         case 'SEND_CAMPAIGN': {
           const cmp = action.campaign;
           if (!cmp) return state;
-          let next = { ...state, campaigns: upsertArr(state.campaigns, cmp) };
-          next = addNotifications(next, action, [{ userId: 'u_admin', type: 'campaign', text: `Кампания «${cmp.name}»: отправлено ${cmp.sentCount} сообщений`, link: '#marketing' }]);
+          const recipients = segmentClients(state, cmp.targetSegment);
+          const personalize = c => String(cmp.message || '')
+            .replaceAll('{name}', `${c.lastName || ''} ${c.firstName || ''}`.trim())
+            .replaceAll('{subscription_end}', (() => { const s = activeSub(state, c.id); return s ? fmtDateShort(s.endDate) : ''; })());
+          const record = { ...cmp, sentCount: recipients.length };
+          let next = { ...state, campaigns: upsertArr(state.campaigns, record) };
+          if (cmp.channel === 'app_push') {
+            const notifs = recipients.map(c => ({
+              id: `n_cmp_${cmp.id}_${c.id}`, ...notifTargetForClient(state, c.id), type: 'broadcast', kind: 'news',
+              title: cmp.name, text: personalize(c), broadcastId: 'cmp_' + cmp.id, link: '#client/home', read: false, createdAt: action.at || nowISO()
+            }));
+            next = { ...next, notifications: [...notifs, ...next.notifications] };
+          } else if (cmp.channel === 'client_chat') {
+            const msgs = recipients.map(c => ({
+              id: `cm_cmp_${cmp.id}_${c.id}`, clientId: c.id, direction: 'out', text: personalize(c),
+              createdAt: action.at || nowISO(), readByAdmin: true, readByClient: false, authorId: action.actorId || null
+            }));
+            next = { ...next, clientMessages: [...(next.clientMessages || []), ...msgs] };
+          }
+          next = addNotifications(next, action, [{ userId: 'u_admin', type: 'campaign', text: `Кампания «${cmp.name}» (${cmp.channel}): ${recipients.length} получателей`, link: '#marketing' }]);
           return commit(next, {}, action);
         }
         case 'REFUND_PAYMENT': {
@@ -1624,10 +1693,38 @@
         case 'ADD_CHAT_MESSAGE': {
           return commit(state, { ...state, chatMessages: [...(state.chatMessages || []), action.message] }, action);
         }
+        case 'SEND_CLIENT_MESSAGE': {
+          const c = state.clients.find(x => x.id === action.clientId);
+          const text = String(action.text || '').trim().slice(0, 2000);
+          if (!c || !text) return state;
+          const direction = action.direction === 'out' ? 'out' : 'in';
+          const msg = {
+            id: action.messageId || uid('cm'), clientId: c.id, direction, text,
+            createdAt: action.at || nowISO(), readByAdmin: direction === 'out', readByClient: direction === 'in',
+            authorId: action.actorId || null
+          };
+          let next = { ...state, clientMessages: [...(state.clientMessages || []), msg] };
+          if (direction === 'in') {
+            next = addNotifications(next, action, [
+              { userId: 'u_admin', type: 'client_message', text: `Сообщение от ${clientName(c)}: ${text.slice(0, 70)}`, link: `#clients/${c.id}?tab=messages` },
+              { userId: 'u_director', type: 'client_message', text: `Сообщение от ${clientName(c)}: ${text.slice(0, 70)}`, link: `#clients/${c.id}?tab=messages` }
+            ]);
+          } else {
+            next = addNotifications(next, action, [{ ...notifTargetForClient(state, c.id), type: 'message', title: 'Сообщение от студии', text, link: '#client/messages' }]);
+          }
+          return commit(next, {}, action);
+        }
+        case 'READ_CLIENT_MESSAGES': {
+          const cid = action.clientId;
+          if (!cid) return state;
+          const side = action.side === 'admin' ? 'readByAdmin' : 'readByClient';
+          return commit(state, { ...state, clientMessages: (state.clientMessages || []).map(m => m.clientId === cid && !m[side] ? { ...m, [side]: true } : m) }, action);
+        }
         case 'SCAN_EVENTS': {
           const today = action.today || todayISO(), at = action.at || nowISO();
           const exists = id => state.notifications.some(n => n.id === id);
           const list = [];
+          const autoCamp = state.settings.autoCampaigns || {};
           if (state.settings.notifications.expiringSub) {
             state.subscriptions.filter(s => s.status === 'active' && s.endDate >= today).forEach(s => {
               const days = diffDays(today, s.endDate);
@@ -1637,7 +1734,7 @@
                   const cl = state.clients.find(c => c.id === s.clientId);
                   list.push({ id, userId: 'u_admin', type: 'sub_expiring', text: `Абонемент ${clientName(cl)} истекает через ${days} ${plural(days, 'день', 'дня', 'дней')}`, link: `#clients/${s.clientId}?tab=subs`, createdAt: at, read: false });
                   const cid = `n_client_sub_${s.id}_${days}`;
-                  if (!exists(cid)) list.push({ id: cid, ...notifTargetForClient(state, s.clientId), type: 'sub_expiring', title: 'Абонемент истекает', text: `Абонемент истекает через ${days} ${plural(days, 'день', 'дня', 'дней')}. Продлите, чтобы не потерять место в группе.`, link: '#client/subscription', createdAt: at, read: false });
+                  if (autoCamp.expiring && !exists(cid)) list.push({ id: cid, ...notifTargetForClient(state, s.clientId), type: 'sub_expiring', title: 'Абонемент истекает', text: `Абонемент истекает через ${days} ${plural(days, 'день', 'дня', 'дней')}. Продлите, чтобы не потерять место в группе.`, link: '#client/subscription', createdAt: at, read: false });
                 }
               }
             });
@@ -1648,7 +1745,7 @@
               if (d !== false) {
                 const id = `n_auto_bday_${c.id}_${today.slice(0, 7)}`;
                 if (!exists(id)) list.push({ id, userId: 'u_admin', type: 'birthday', text: `День рождения у ${clientName(c)}${d === 0 ? ' сегодня' : ` через ${d} дн.`}`, link: `#clients/${c.id}`, createdAt: at, read: false });
-                if (d === 0) {
+                if (d === 0 && autoCamp.birthday) {
                   const cid = `n_client_bday_${c.id}_${today.slice(0, 4)}`;
                   if (!exists(cid)) list.push({ id: cid, ...notifTargetForClient(state, c.id), type: 'birthday', title: 'С днём рождения!', text: `${c.firstName}, с днём рождения! Дарим скидку 10% на продление абонемента 🎁`, link: '#client/subscription', createdAt: at, read: false });
                 }
@@ -1659,6 +1756,22 @@
             state.clients.filter(c => clientStatus(state, c) === 'sleeping').slice(0, 6).forEach(c => {
               const id = `n_auto_sleep_${c.id}_${today.slice(0, 7)}`;
               if (!exists(id)) list.push({ id, userId: 'u_admin', type: 'sleeping', text: `Спящий клиент: ${clientName(c)} · больше 30 дней без визита`, link: `#clients/${c.id}`, createdAt: at, read: false });
+            });
+          }
+          if (autoCamp.sleeping) {
+            state.clients.filter(c => clientStatus(state, c) === 'sleeping').forEach(c => {
+              const id = `n_client_sleep_${c.id}_${today.slice(0, 7)}`;
+              if (!exists(id)) list.push({ id, ...notifTargetForClient(state, c.id), type: 'winback', kind: 'news', title: 'Мы скучаем 💜', text: `${c.firstName}, вы давно не были в студии. Запишитесь на ближайшее занятие — будем рады видеть!`, link: '#client/schedule', createdAt: at, read: false });
+            });
+          }
+          if (autoCamp.winback) {
+            state.clients.forEach(c => {
+              const subs = state.subscriptions.filter(s => s.clientId === c.id);
+              if (subs.some(s => s.status === 'active' && s.endDate >= today)) return;
+              const last = subs.slice().sort((a, b) => String(b.endDate).localeCompare(String(a.endDate)))[0];
+              if (!last || last.endDate >= addDays(today, -60)) return;
+              const id = `n_client_winback_${c.id}_${last.endDate}`;
+              if (!exists(id)) list.push({ id, ...notifTargetForClient(state, c.id), type: 'winback', kind: 'discount', title: 'Возвращайтесь!', text: `${c.firstName}, дарим скидку на новый абонемент. Выберите тариф и возвращайтесь к нам 💜`, link: '#client/subscription', createdAt: at, read: false });
             });
           }
           let next = { ...state };
@@ -1802,7 +1915,8 @@
         ],
         marketingChannels: [
           { id: 'sms', name: 'SMS', icon: 'message-square', cost: 3 }, { id: 'email', name: 'Email', icon: 'mail', cost: 0.2 },
-          { id: 'whatsapp', name: 'WhatsApp', icon: 'message-circle', cost: 1 }, { id: 'telegram', name: 'Telegram', icon: 'send', cost: 0 }
+          { id: 'whatsapp', name: 'WhatsApp', icon: 'message-circle', cost: 1 }, { id: 'telegram', name: 'Telegram', icon: 'send', cost: 0 },
+          { id: 'app_push', name: 'Уведомление в приложение', icon: 'bell', cost: 0 }, { id: 'client_chat', name: 'Чат клиенту в приложении', icon: 'message-circle', cost: 0 }
         ],
         documentTypes: [
           { id: 'act', name: 'Акт выполненных работ', icon: 'file-check' }, { id: 'invoice', name: 'Счёт на оплату', icon: 'file-text' },
@@ -2582,7 +2696,7 @@
     function navGroupsFor(user) {
       if (user.role === 'client') return CLIENT_NAV;
       if (user.role === 'accountant') return [{ label: 'Финансовый контур', items: [{ id: 'finance', label: 'Финансы', icon: 'wallet' }] }];
-      return NAV_GROUPS.map(g => ({ ...g, items: g.items.filter(i => can(user, 'nav.' + i.id)) })).filter(g => g.items.length);
+      return NAV_GROUPS.map(g => ({ ...g, items: g.items.filter(i => can(user, 'nav.' + i.id)).map(i => user.role === 'admin' && i.id === 'settings' ? { ...i, label: 'Пользователи', icon: 'users' } : i) })).filter(g => g.items.length);
     }
 
     function Sidebar({ user, route, mobileOpen, setMobileOpen }) {
@@ -3185,11 +3299,27 @@
           </div>
           <div className={cx('font-semibold truncate', compact ? 'text-[10px]' : 'text-[11px]')}>{info.type.name}</div>
           <div className="flex items-center gap-1 mt-0.5 min-w-0"><Avatar name={info.trainer?.name || '?'} color={info.trainer?.color || '#64748b'} size={14} /><span className="text-[9px] muted truncate">{info.trainer?.name?.split(' ')[0] || 'Тренер'}</span></div>
-          <div className="mt-1 flex items-center gap-1.5"><div className="flex-1"><Progress value={info.occupancy} max={info.capacity} color={st.dot} height={3} /></div><span className="text-[9px] muted font-semibold">{info.occupancy}/{info.capacity}</span></div>
+          <div className="mt-1 flex items-center gap-1.5"><div className="flex-1"><Progress value={info.occupancy} max={info.capacity} color={st.dot} height={3} /></div><span className="text-[9px] muted font-semibold" title="Записано из общего числа мест">зан. {info.occupancy} из {info.capacity}</span></div>
         </div>
       );
     }
 
+    function ClassDescriptionField({ value, onChange, type, className = '' }) {
+      const presets = type ? [
+        ...(type.description ? [{ label: 'Из типа занятия', text: type.description }] : []),
+        { label: 'Коротко', text: `${type.name} · ${type.durationMin || 60} мин · ${type.difficulty === 'advanced' ? 'продвинутый уровень' : type.difficulty === 'intermediate' ? 'средний уровень' : 'для новичков'}.` },
+        { label: 'Полное', text: `${type.name} для любого уровня: разминка, основная часть и растяжка в конце. Возьмите воду и хорошее настроение.` }
+      ] : [];
+      return <div className={className}>
+        <Field label="Описание тренировки" hint="Можно написать своё или выбрать стандартное">
+          <Textarea value={value || ''} onChange={e => onChange(e.target.value)} placeholder="Что будет на занятии, уровень, что взять с собой…" />
+        </Field>
+        {presets.length > 0 && <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+          <span className="text-[10px] muted">Стандартные:</span>
+          {presets.map((p, i) => <button key={i} type="button" className="badge badge-violet cursor-pointer" title={p.text} onClick={() => onChange(p.text)}>{p.label}</button>)}
+        </div>}
+      </div>;
+    }
     function ClassFormModal({ open, onClose, initial = null, preset = {}, user }) {
       const { state, dispatch, ui } = useApp();
       const [form, setForm] = useState({});
@@ -3198,9 +3328,10 @@
       const [quick, setQuick] = useState(null);
       const [quickName, setQuickName] = useState('');
       const [errors, setErrors] = useState({});
+      const [overrideSoft, setOverrideSoft] = useState(false);
       useEffect(() => {
         if (!open) return;
-        setErrors({}); setRepeat('none'); setSaveAsTemplate(false); setQuick(null); setQuickName('');
+        setErrors({}); setRepeat('none'); setSaveAsTemplate(false); setQuick(null); setQuickName(''); setOverrideSoft(false);
         setForm(initial ? { classTypeId: initial.classTypeId, trainerId: initial.trainerId, hallId: initial.hallId, date: initial.date, timeStart: initial.timeStart, capacity: initial.capacity, priceSingle: initial.priceSingle || 800, description: initial.description || '' }
           : { classTypeId: state.classTypes[0]?.id || '', trainerId: state.trainers[0]?.id || '', hallId: preset.hallId || state.halls[0]?.id || '', date: preset.date || todayISO(), timeStart: preset.timeStart || '09:00', capacity: 15, priceSingle: 800, description: '' });
       }, [open, initial?.id, preset.date, preset.hallId]);
@@ -3208,6 +3339,13 @@
       const hall = state.halls.find(h => h.id === form.hallId);
       const type = state.classTypes.find(t => t.id === form.classTypeId);
       const conflict = form.date && form.timeStart && form.trainerId && form.hallId ? findScheduleConflict(state, { ...form, excludeId: initial?.id }) : null;
+      const canOverride = ['director', 'admin'].includes(user?.role);
+      const workHours = state.settings?.workingHours || { start: '07:00', end: '22:00' };
+      const outsideHours = !!(form.timeStart && (timeToMin(form.timeStart) < timeToMin(workHours.start) || timeToMin(form.timeStart) + (type?.durationMin || 60) > timeToMin(workHours.end)));
+      const hardConflict = conflict && conflict.kind !== 'availability';
+      const softWarning = conflict?.kind === 'availability' || outsideHours;
+      const softText = [conflict?.kind === 'availability' ? conflict.text : '', outsideHours ? `Вне рабочих часов студии (${workHours.start}–${workHours.end})` : ''].filter(Boolean).join(' · ');
+      useEffect(() => { setOverrideSoft(false); }, [form.trainerId, form.date, form.timeStart, form.hallId, form.classTypeId]);
       const validate = () => {
         const e = {};
         if (!form.classTypeId) e.classTypeId = 'Выберите тип занятия';
@@ -3217,7 +3355,8 @@
         if (!form.timeStart) e.timeStart = 'Укажите время';
         if (!form.capacity || Number(form.capacity) < 1) e.capacity = 'Вместимость > 0';
         if (hall && Number(form.capacity) > hall.capacity) e.capacity = `Максимум для зала: ${hall.capacity}`;
-        if (conflict) e.conflict = conflict.text;
+        if (hardConflict) e.conflict = conflict.text;
+        else if (softWarning && !(canOverride && overrideSoft)) e.conflict = `${softText}. ${canOverride ? 'Отметьте «Всё равно запланировать».' : 'Обратитесь к директору.'}`;
         setErrors(e); return !Object.keys(e).length;
       };
       const quickAdd = () => {
@@ -3254,7 +3393,8 @@
         const instances = [];
         let conflicts = 0;
         dates.forEach((date, i) => {
-          if (findScheduleConflict(state, { ...form, date })) { conflicts++; return; }
+          const cf = findScheduleConflict(state, { ...form, date });
+          if (cf && (cf.kind !== 'availability' || !canOverride || !overrideSoft)) { conflicts++; return; }
           instances.push({ ...base, id: uid('ci'), date });
         });
         if (!instances.length) { setErrors({ conflict: 'Все даты конфликтуют с расписанием' }); return; }
@@ -3281,11 +3421,12 @@
             <Field label="Дата" required error={errors.date}><Input type="date" value={form.date || ''} onChange={e => set('date', e.target.value)} /></Field>
             <Field label="Время начала" required error={errors.timeStart}><Input type="time" value={form.timeStart || ''} onChange={e => set('timeStart', e.target.value)} /></Field>
             <Field label="Цена разового, р"><Input type="number" min="0" value={form.priceSingle || ''} onChange={e => set('priceSingle', e.target.value)} /></Field>
-            <Field label="Описание тренировки" className="sm:col-span-2" hint="Что будет на занятии, уровень, что взять с собой"><Textarea value={form.description || ''} onChange={e => set('description', e.target.value)} placeholder="Например: динамическая йога для гибкости и дыхания. Коврик предоставим." /></Field>
+            <ClassDescriptionField className="sm:col-span-2" value={form.description || ''} onChange={v => set('description', v)} type={type} />
             {!initial && <Field label="Повтор"><Select value={repeat} onChange={e => setRepeat(e.target.value)}><option value="none">Без повтора</option><option value="weekly">Каждую неделю (4 занятия)</option><option value="weekdays">По будням (2 недели)</option><option value="twoWeeks">2 недели в тот же день</option></Select></Field>}
             {!initial && can(user, 'schedule.edit') && <div className="sm:col-span-2"><Toggle checked={saveAsTemplate} onChange={setSaveAsTemplate} label="Сохранить как шаблон" hint="Шаблон можно использовать для массовой генерации расписания" /></div>}
           </div>
-          {conflict && <div className="mt-3 rounded-lg p-3 text-[12px] flex items-start gap-2" style={{ background: '#fff1f2', color: '#be123c' }}><Icon name="alert-triangle" size={15} className="shrink-0 mt-0.5" /><div><b>Конфликт расписания.</b> {conflict.text}</div></div>}
+          {hardConflict && <div className="mt-3 rounded-lg p-3 text-[12px] flex items-start gap-2" style={{ background: '#fff1f2', color: '#be123c' }}><Icon name="alert-triangle" size={15} className="shrink-0 mt-0.5" /><div><b>Конфликт расписания.</b> {conflict.text}</div></div>}
+          {softWarning && !hardConflict && <div className="mt-3 rounded-lg p-3 text-[12px] flex items-start gap-2" style={{ background: '#fffbeb', color: '#92400e' }}><Icon name="clock-alert" size={15} className="shrink-0 mt-0.5" /><div className="min-w-0"><b>Вне графика.</b> {softText}.{canOverride ? <label className="flex items-center gap-1.5 mt-1.5 cursor-pointer font-medium"><input type="checkbox" checked={overrideSoft} onChange={e => setOverrideSoft(e.target.checked)} />Всё равно запланировать</label> : <div className="mt-1">Обратитесь к директору, чтобы согласовать время.</div>}</div></div>}
           {errors.conflict && <div className="mt-2 text-[11px]" style={{ color: 'var(--danger)' }}>{errors.conflict}</div>}
           {hall && <div className="mt-3 text-[11px] muted flex items-center gap-2"><Icon name="info" size={13} />Вместимость зала «{hall.name}»: {hall.capacity} чел. · длительность {type?.durationMin || 60} мин</div>}
         </Modal>
@@ -3313,7 +3454,7 @@
           <Field label="Время"><Input type="time" value={f.timeStart || '09:00'} onChange={e => setF(x => ({ ...x, timeStart: e.target.value }))} /></Field>
           <Field label="Вместимость"><Input type="number" value={f.capacity || 15} onChange={e => setF(x => ({ ...x, capacity: e.target.value }))} /></Field>
           <Field label="Цена разового"><Input type="number" value={f.priceSingle || 800} onChange={e => setF(x => ({ ...x, priceSingle: e.target.value }))} /></Field>
-          <Field label="Описание тренировки" className="sm:col-span-2"><Textarea value={f.description || ''} onChange={e => setF(x => ({ ...x, description: e.target.value }))} placeholder="Описание для расписания и записи на занятие…" /></Field>
+          <ClassDescriptionField className="sm:col-span-2" value={f.description || ''} onChange={v => setF(x => ({ ...x, description: v }))} type={state.classTypes.find(t => t.id === f.classTypeId)} />
           <div className="flex items-end"><Toggle checked={f.active !== false} onChange={v => setF(x => ({ ...x, active: v }))} label="Активен" /></div>
         </div>
       </Modal>;
@@ -3332,7 +3473,7 @@
       return (
         <Drawer open onClose={close} width={620} tabValue={tab} onTab={setTab}
           title={<div><div className="flex items-center gap-2 flex-wrap"><span className="w-2.5 h-2.5 rounded-full" style={{ background: info.type.color }} /><span className="text-[19px] font-semibold">{info.type.name}</span><Badge tone={classStatusMeta(info.status).tone}>{classStatusMeta(info.status).label}</Badge></div><div className="text-[12px] muted mt-1">{WEEKDAYS_FULL[weekdayIndex(ci.date) - 1]}, {fmtDate(ci.date, true)} · {ci.timeStart}–{minToTime(timeToMin(ci.timeStart) + (info.type.durationMin || 60))} · {info.hall?.name}</div></div>}
-          subtitle={<div className="flex items-center gap-2 text-[12px] muted"><Avatar name={info.trainer?.name || '?'} color={info.trainer?.color} size={22} /><span>Тренер: <b style={{ color: 'var(--text)' }}>{info.trainer?.name || '—'}</b></span><span className="mx-1">·</span><Icon name="users" size={13} /> {info.occupancy}/{ci.capacity}</div>}
+          subtitle={<div className="flex items-center gap-2 text-[12px] muted"><Avatar name={info.trainer?.name || '?'} color={info.trainer?.color} size={22} /><span>Тренер: <b style={{ color: 'var(--text)' }}>{info.trainer?.name || '—'}</b></span><span className="mx-1">·</span><Icon name="users" size={13} /> записано {info.occupancy} из {ci.capacity}</div>}
           headerExtra={<div className="flex flex-wrap gap-2 pb-1">
             {can(user, 'bookings.create') && <button className="btn btn-primary btn-sm" onClick={() => ui.openBooking({ instanceId: ci.id })}><Icon name="user-plus" size={13} />Записать клиента</button>}
             {can(user, 'schedule.edit') && <button className="btn btn-sm" onClick={() => onEdit(ci)}><Icon name="pencil" size={13} />Редактировать</button>}
@@ -3375,6 +3516,51 @@
       );
     }
 
+    function slotBucket(timeStart) { const m = timeToMin(timeStart); return m < 12 * 60 ? 'morning' : m < 17 * 60 ? 'day' : 'evening'; }
+    function demandOf(state, list) {
+      if (!list.length) return null;
+      const occ = list.reduce((a, ci) => a + (ci.capacity ? classInfo(state, ci).booked.length / ci.capacity : 0), 0) / list.length;
+      return { occ, count: list.length };
+    }
+    // Спрос конкретного слота: сначала точный шаблон, потом тот же тип в тот же
+    // день недели и время суток, потом тип занятия в целом.
+    function templateDemand(state, tpl) {
+      const past = state.classInstances.filter(ci => ci.date < todayISO() && ci.status !== 'cancelled');
+      const exact = demandOf(state, past.filter(ci => ci.templateId === tpl.id));
+      const slot = demandOf(state, past.filter(ci => ci.classTypeId === tpl.classTypeId && weekdayIndex(ci.date) === Number(tpl.weekday) && slotBucket(ci.timeStart) === slotBucket(tpl.timeStart)));
+      const type = demandOf(state, past.filter(ci => ci.classTypeId === tpl.classTypeId));
+      if (exact && exact.count >= 2) return { ...exact, source: 'это занятие' };
+      if (slot && slot.count >= 3) return { ...slot, source: 'это время' };
+      if (type && type.count >= 3) return { ...type, source: 'тип занятия' };
+      return { occ: 0.5, count: 0, source: 'нет истории' };
+    }
+    function buildGeneratedSchedule(state, days, respectDemand = true) {
+      const templates = state.classTemplates.filter(t => t.active !== false);
+      const demandByTemplate = {};
+      templates.forEach(t => { demandByTemplate[t.id] = templateDemand(state, t); });
+      const instances = [];
+      let conflicts = 0, lowDemand = 0;
+      const perDay = {};
+      for (let d = 0; d < days; d++) {
+        const date = addDays(todayISO(), d);
+        const wd = weekdayIndex(date);
+        templates.filter(t => Number(t.weekday) === wd).forEach(t => {
+          const dem = demandByTemplate[t.id] || { occ: 0.5, count: 0 };
+          const dayCount = perDay[date] || 0;
+          const weekIdx = Math.floor(d / 7);
+          if (respectDemand && dem.count >= 3) {
+            if (dem.occ < 0.15) { lowDemand++; return; }
+            if (dem.occ < 0.3 && weekIdx % 2 === 1) { lowDemand++; return; }
+            if (dem.occ < 0.25 && dayCount >= 3) { lowDemand++; return; }
+          }
+          const merged = { ...state, classInstances: [...state.classInstances, ...instances] };
+          if (findScheduleConflict(merged, { ...t, date })) { conflicts++; return; }
+          instances.push({ id: uid('ci'), templateId: t.id, classTypeId: t.classTypeId, trainerId: t.trainerId, hallId: t.hallId, date, timeStart: t.timeStart, capacity: t.capacity, priceSingle: t.priceSingle, status: 'scheduled' });
+          perDay[date] = dayCount + 1;
+        });
+      }
+      return { instances, conflicts, lowDemand, demandByTemplate };
+    }
     function ScheduleModule({ route, user }) {
       const { state, dispatch, ui, navigate } = useApp();
       const [view, setView] = useState(route.query.view || 'week');
@@ -3384,9 +3570,11 @@
       const [classModal, setClassModal] = useState(null);
       const [templateModal, setTemplateModal] = useState(null);
       const [generateOpen, setGenerateOpen] = useState(false);
+      const [generateDays, setGenerateDays] = useState(30);
+      const [respectDemand, setRespectDemand] = useState(true);
       const desktop = useMedia('(min-width: 768px)');
       const canEdit = can(user, 'schedule.edit');
-      const effectiveView = !desktop && view === 'week' ? 'day' : view;
+      const effectiveView = view;
       const filtered = useMemo(() => state.classInstances.filter(ci => {
         if (filters.hallId && ci.hallId !== filters.hallId) return false;
         if (filters.typeId && ci.classTypeId !== filters.typeId) return false;
@@ -3410,7 +3598,18 @@
         const ci = state.classInstances.find(x => x.id === id);
         if (!ci || (ci.date === date && ci.hallId === hallId)) return;
         const conflict = findScheduleConflict(state, { ...ci, date, hallId, excludeId: id });
-        if (conflict) { ui.toast(conflict.text, { tone: 'danger' }); return; }
+        if (conflict) {
+          if (conflict.kind !== 'availability' || !canEdit) { ui.toast(conflict.text, { tone: 'danger' }); return; }
+          if (!confirm(`${conflict.text}.\nВсё равно перенести занятие?`)) return;
+        }
+        const wh = state.settings?.workingHours;
+        if (wh) {
+          const stMin = timeToMin(ci.timeStart);
+          const dur = typeOf(state, ci.classTypeId).durationMin || 60;
+          if (stMin < timeToMin(wh.start) || stMin + dur > timeToMin(wh.end)) {
+            if (!confirm(`Время вне рабочих часов студии (${wh.start}–${wh.end}).\nВсё равно перенести?`)) return;
+          }
+        }
         dispatch({ type: 'MOVE_INSTANCE', instanceId: id, date, hallId, timeStart: ci.timeStart }, { message: `Занятие перенесено: ${fmtDateShort(date)} · ${hallName(state, hallId)}` });
       };
       const copyWeek = () => {
@@ -3427,19 +3626,11 @@
         if (!instances.length) return ui.toast('Нет занятий для копирования или все конфликтуют', { tone: 'warning' });
         dispatch({ type: 'CREATE_INSTANCES', instances }, { message: `Скопировано на следующую неделю: ${instances.length}${conflicts ? ` · конфликтов: ${conflicts}` : ''}` });
       };
-      const generateMonth = () => {
-        const templates = state.classTemplates.filter(t => t.active !== false);
-        const instances = [];
-        let conflicts = 0;
-        for (let d = 0; d < 30; d++) {
-          const date = addDays(todayISO(), d);
-          const wd = weekdayIndex(date);
-          templates.filter(t => Number(t.weekday) === wd).forEach(t => {
-            if (findScheduleConflict(state, { ...t, date })) { conflicts++; return; }
-            instances.push({ id: uid('ci'), templateId: t.id, classTypeId: t.classTypeId, trainerId: t.trainerId, hallId: t.hallId, date, timeStart: t.timeStart, capacity: t.capacity, priceSingle: t.priceSingle, status: 'scheduled' });
-          });
-        }
-        dispatch({ type: 'CREATE_INSTANCES', instances }, { message: `Сгенерировано занятий: ${instances.length}${conflicts ? ` · пропущено: ${conflicts}` : ''}` });
+      const generatePreview = useMemo(() => buildGeneratedSchedule(state, generateDays, respectDemand), [generateDays, respectDemand, state.classInstances, state.classTemplates, state.bookings, state.clients]);
+      const generateSchedule = () => {
+        const { instances, conflicts, lowDemand } = buildGeneratedSchedule(state, generateDays, respectDemand);
+        if (!instances.length) { ui.toast('Нечего генерировать: все слоты конфликтуют или низкий спрос', { tone: 'warning' }); return; }
+        dispatch({ type: 'CREATE_INSTANCES', instances }, { message: `Создано занятий: ${instances.length}${conflicts ? ` · конфликтов: ${conflicts}` : ''}${lowDemand ? ` · низкий спрос: ${lowDemand}` : ''}` });
         setGenerateOpen(false);
       };
       const viewTabs = [{ id: 'week', label: 'Неделя', icon: 'columns-3' }, { id: 'day', label: 'День', icon: 'list' }, { id: 'month', label: 'Месяц', icon: 'calendar' }, { id: 'templates', label: 'Шаблоны', icon: 'repeat' }];
@@ -3464,7 +3655,33 @@
             <label className="flex items-center gap-2 h-9 text-[12px] cursor-pointer"><input type="checkbox" checked={filters.problem} onChange={e => setFilters(f => ({ ...f, problem: e.target.checked }))} />Только проблемные</label>
             <button className="btn btn-sm ml-auto" onClick={() => setFilters({ hallId: '', typeId: '', trainerId: '', problem: false })}>Сбросить</button>
           </div>}
-          {effectiveView === 'week' && <div className="panel overflow-hidden">
+          {effectiveView === 'week' && !desktop && <div className="space-y-3">
+            {weekDays.map((d, i) => {
+              const list = filtered.filter(ci => ci.date === d).sort((a, b) => a.timeStart.localeCompare(b.timeStart));
+              return <div key={d} className="panel p-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <span className="text-[12px] font-semibold">{WEEKDAYS_SHORT[i]}, {fmtDate(d)}</span>
+                  {d === todayISO() && <Badge tone="violet">Сегодня</Badge>}
+                  <span className="ml-auto text-[10px] muted">{list.length}</span>
+                </div>
+                {list.length ? <div className="space-y-1.5">{list.map(ci => {
+                  const info = classInfo(state, ci);
+                  return <button key={ci.id} onClick={() => navigate('schedule', ci.id, { view })} className="w-full flex items-center gap-2 rounded-lg border border-app p-2 text-left">
+                    <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ background: info.type.color + '18', color: info.type.color }}><Icon name={info.type.icon} size={15} /></div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-semibold truncate">{ci.timeStart} · {info.type.name}</div>
+                      <div className="text-[9px] muted truncate">{info.hall?.name} · {info.trainer?.name}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[10px] font-semibold">{info.occupancy} из {ci.capacity}</div>
+                      <div className="text-[8px] muted">записано</div>
+                    </div>
+                  </button>;
+                })}</div> : <div className="text-[11px] muted py-1">Занятий нет</div>}
+              </div>;
+            })}
+          </div>}
+          {effectiveView === 'week' && desktop && <div className="panel overflow-hidden">
             <div className="overflow-x-auto scroll-thin">
               <div style={{ minWidth: 900 }}>
                 <div className="grid sticky top-0 z-10" style={{ gridTemplateColumns: `130px repeat(7, minmax(110px,1fr))`, background: 'var(--panel-2)' }}>
@@ -3491,7 +3708,7 @@
               <div className="flex items-center justify-between mb-3"><div className="font-semibold text-[14px]">{WEEKDAYS_FULL[weekdayIndex(anchor) - 1]}, {fmtDate(anchor, true)}</div><Badge tone="violet">{dayClasses.length} занятий</Badge></div>
               {dayClasses.length === 0 ? <EmptyState icon="calendar-off" title="На этот день занятий нет" text="Создайте занятие или скопируйте неделю." action={canEdit ? <button className="btn btn-primary btn-sm" onClick={() => openCreate({ date: anchor })}>+ Занятие</button> : null} /> : <div className="relative">
                 <div className="absolute left-[46px] top-2 bottom-2 w-px" style={{ background: 'var(--border)' }} />
-                <div className="space-y-2">{dayClasses.map(ci => { const info = classInfo(state, ci); return <div key={ci.id} className="flex gap-3 items-stretch relative"><div className="w-[38px] pt-2 text-right text-[11px] font-bold muted shrink-0">{ci.timeStart}</div><div className="w-4 flex justify-center pt-3 shrink-0"><span className="w-2.5 h-2.5 rounded-full z-10 ring-4" style={{ background: info.type.color, ringColor: 'var(--bg)' }} /></div><div className="flex-1 min-w-0 rounded-xl border border-app p-3 hover:shadow-sm cursor-pointer" onClick={() => navigate('schedule', ci.id, { view })}><div className="flex items-center justify-between gap-2 flex-wrap"><div className="flex items-center gap-2 min-w-0"><Badge tone={classStatusMeta(info.status).tone}>{info.type.name}</Badge><span className="text-[11px] muted">{ci.timeStart}–{minToTime(timeToMin(ci.timeStart) + (info.type.durationMin || 60))}</span></div><span className="text-[11px] font-semibold">{info.occupancy}/{ci.capacity}</span></div><div className="flex items-center gap-2 mt-2 text-[11px] muted"><Icon name="map-pin" size={12} />{info.hall?.name}<span>·</span><Avatar name={info.trainer?.name} color={info.trainer?.color} size={18} />{info.trainer?.name}</div><Progress value={info.occupancy} max={ci.capacity} color={info.type.color} className="mt-2" height={4} /></div></div>; })}</div>
+                <div className="space-y-2">{dayClasses.map(ci => { const info = classInfo(state, ci); return <div key={ci.id} className="flex gap-3 items-stretch relative"><div className="w-[38px] pt-2 text-right text-[11px] font-bold muted shrink-0">{ci.timeStart}</div><div className="w-4 flex justify-center pt-3 shrink-0"><span className="w-2.5 h-2.5 rounded-full z-10 ring-4" style={{ background: info.type.color, ringColor: 'var(--bg)' }} /></div><div className="flex-1 min-w-0 rounded-xl border border-app p-3 hover:shadow-sm cursor-pointer" onClick={() => navigate('schedule', ci.id, { view })}><div className="flex items-center justify-between gap-2 flex-wrap"><div className="flex items-center gap-2 min-w-0"><Badge tone={classStatusMeta(info.status).tone}>{info.type.name}</Badge><span className="text-[11px] muted">{ci.timeStart}–{minToTime(timeToMin(ci.timeStart) + (info.type.durationMin || 60))}</span></div><span className="text-[11px] font-semibold">{info.occupancy} из {ci.capacity} <span className="font-normal muted text-[9px]">записано</span></span></div><div className="flex items-center gap-2 mt-2 text-[11px] muted"><Icon name="map-pin" size={12} />{info.hall?.name}<span>·</span><Avatar name={info.trainer?.name} color={info.trainer?.color} size={18} />{info.trainer?.name}</div><Progress value={info.occupancy} max={ci.capacity} color={info.type.color} className="mt-2" height={4} /></div></div>; })}</div>
               </div>}
             </div>
             <div className="space-y-3">
@@ -3522,9 +3739,39 @@
           {route.id && <ScheduleDrawer route={route} user={user} onEdit={ci => setClassModal({ initial: ci, preset: {} })} />}
           <ClassFormModal open={!!classModal} onClose={() => setClassModal(null)} initial={classModal?.initial || null} preset={classModal?.preset || {}} user={user} />
           <TemplateFormModal open={!!templateModal} onClose={() => setTemplateModal(null)} initial={templateModal && templateModal.id ? templateModal : null} />
-          <Modal open={generateOpen} onClose={() => setGenerateOpen(false)} title="Сгенерировать расписание" icon="wand-2" size="sm" footer={<><button className="btn" onClick={() => setGenerateOpen(false)}>Отмена</button><button className="btn btn-primary" onClick={generateMonth}><Icon name="sparkles" size={14} />Сгенерировать на 30 дней</button></>}>
-            <p className="text-[13px] muted leading-relaxed">Будут созданы занятия по всем активным шаблонам на 30 дней вперёд. Конфликты тренеров и залов автоматически пропускаются.</p>
-            <div className="mt-3 rounded-lg p-3 text-[12px] flex items-center gap-2" style={{ background: 'var(--panel-2)' }}><Icon name="repeat" size={14} />Активных шаблонов: <b>{state.classTemplates.filter(t => t.active !== false).length}</b></div>
+          <Modal open={generateOpen} onClose={() => setGenerateOpen(false)} title="Сгенерировать расписание" icon="wand-2" size="md" footer={<><button className="btn" onClick={() => setGenerateOpen(false)}>Отмена</button><button className="btn btn-primary" onClick={generateSchedule}><Icon name="sparkles" size={14} />Создать {generatePreview.instances.length} {plural(generatePreview.instances.length, 'занятие', 'занятия', 'занятий')}</button></>}>
+            <div className="space-y-3">
+              <Field label="На сколько дней вперёд">
+                <div className="flex gap-1.5 flex-wrap mb-2">{[7, 14, 30, 60, 90].map(n => <button key={n} type="button" className="btn btn-sm" style={generateDays === n ? { background: '#f5f3ff', borderColor: '#ddd6fe', color: '#6d28d9' } : undefined} onClick={() => setGenerateDays(n)}>{n} дн.</button>)}</div>
+                <Input type="number" min="1" max="120" value={generateDays} onChange={e => setGenerateDays(clamp(Number(e.target.value) || 1, 1, 120))} />
+              </Field>
+              <Toggle checked={respectDemand} onChange={setRespectDemand} label="Учитывать популярность" hint="Спрос считается по конкретному слоту (тип + день недели + время суток), а не только по типу занятия" />
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-lg p-2" style={{ background: 'var(--panel-2)' }}><div className="text-[9px] uppercase font-bold muted">Создать</div><div className="text-[18px] font-bold text-emerald-600">{generatePreview.instances.length}</div></div>
+                <div className="rounded-lg p-2" style={{ background: 'var(--panel-2)' }}><div className="text-[9px] uppercase font-bold muted">Конфликты</div><div className="text-[18px] font-bold text-amber-600">{generatePreview.conflicts}</div></div>
+                <div className="rounded-lg p-2" style={{ background: 'var(--panel-2)' }}><div className="text-[9px] uppercase font-bold muted">Низкий спрос</div><div className="text-[18px] font-bold text-slate-500">{generatePreview.lowDemand}</div></div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold mb-1.5 flex items-center gap-1.5"><Icon name="gauge" size={12} />Спрос по слотам (по истории)</div>
+                <div className="space-y-1 max-h-[230px] overflow-y-auto scroll-thin pr-1">
+                  {state.classTemplates.filter(t => t.active !== false).map(t => {
+                    const d = generatePreview.demandByTemplate[t.id] || { occ: .5, count: 0, source: 'нет истории' };
+                    const p = Math.round(d.occ * 100);
+                    const tone = d.count < 3 ? 'gray' : p >= 80 ? 'red' : p >= 50 ? 'green' : 'amber';
+                    const label = d.count < 3 ? 'мало данных' : p >= 80 ? 'дефицит мест' : p >= 50 ? 'норма' : 'низкий спрос';
+                    const ty = typeOf(state, t.classTypeId);
+                    return <div key={t.id} className="flex items-center gap-2 text-[10px]">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: ty.color }} />
+                      <span className="w-[112px] truncate">{WEEKDAYS_SHORT[Number(t.weekday) - 1]} {t.timeStart} · {ty.name}</span>
+                      <div className="flex-1"><Progress value={p} max={100} color={ty.color} height={4} /></div>
+                      <span className="w-8 text-right font-semibold">{p}%</span>
+                      <Badge tone={tone}>{label}</Badge>
+                    </div>;
+                  })}
+                </div>
+                <div className="text-[9px] muted mt-1">Спрос берётся в первую очередь по этому занятию, затем по этому времени, затем по типу. Конфликты тренеров и залов пропускаются.</div>
+              </div>
+            </div>
           </Modal>
         </div>
       );
@@ -3585,6 +3832,10 @@
       const [freeze, setFreeze] = useState(null);
       const [qrOpen, setQrOpen] = useState(false);
       const [note, setNote] = useState(client.notes || '');
+      const [msgText, setMsgText] = useState('');
+      const clientMessages = (state.clientMessages || []).filter(m => m.clientId === client.id).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      const unreadClientMsgs = clientMessages.filter(m => m.direction === 'in' && !m.readByAdmin).length;
+      useEffect(() => { if (tab === 'messages' && unreadClientMsgs > 0) dispatch({ type: 'READ_CLIENT_MESSAGES', clientId: client.id, side: 'admin', opId: uid('op') }); }, [tab, client.id, unreadClientMsgs]);
       useEffect(() => { setNote(client.notes || ''); }, [client.id, client.notes]);
       const subs = state.subscriptions.filter(s => s.clientId === client.id).sort((a, b) => b.startDate.localeCompare(a.startDate));
       const visits = state.visits.filter(v => v.clientId === client.id).sort((a, b) => new Date(b.checkInAt) - new Date(a.checkInAt));
@@ -3598,22 +3849,15 @@
       const st = clientStatus(state, client);
       const tabs = [
         { id: 'subs', label: 'Абонементы' }, { id: 'visits', label: 'Посещения' }, { id: 'bookings', label: 'Записи' },
-        { id: 'payments', label: 'Платежи' }, { id: 'notes', label: 'Заметки' }, { id: 'metrics', label: 'Метрики' }
+        { id: 'payments', label: 'Платежи' }, { id: 'messages', label: `Сообщения${unreadClientMsgs ? ` (${unreadClientMsgs})` : ''}` }, { id: 'notes', label: 'Заметки' }, { id: 'metrics', label: 'Метрики' }
       ];
       const setTab = t => navigate('clients', client.id, { ...route.query, tab: t });
-      const sendSms = () => {
-        const text = prompt(`Сообщение для ${clientName(client)}:`, 'Напоминаем о вашем занятии в FitStudio');
-        if (!text || !text.trim()) return;
-        const target = notifTargetForClient(state, client.id);
-        dispatch({ type: 'ADD_NOTIFICATION', opId: uid('op'), notification: { ...target, type: 'sms', text: text.trim(), link: '#client/notifications' } }, { message: 'Сообщение отправлено клиенту (имитация)' });
-        dispatch({ type: 'ADD_NOTIFICATION', opId: uid('op'), notification: { userId: 'u_admin', type: 'sms', text: `Для ${clientName(client)}: «${text.trim()}» (имитация)`, link: `#clients/${client.id}` } });
-        ui.toast('SMS/мессенджер — имитация: текст появится в уведомлениях клиента', { tone: 'warning' });
-      };
+      const sendSms = () => setTab('messages');
       return (
         <>
           <Drawer open onClose={onClose} width={680} tabValue={tab} onTab={setTab} tabs={tabs}
             title={<div className="flex items-start gap-3 pr-2"><Avatar name={clientName(client)} color={client.gender === 'm' ? '#0ea5e9' : '#f59e0b'} size={46} /><div className="min-w-0"><div className="flex items-center gap-2 flex-wrap"><span className="text-[20px] font-semibold leading-tight">{clientName(client)}</span>{statusBadge(state, client)}</div><div className="text-[12px] muted mt-1 flex flex-wrap gap-x-3 gap-y-1"><span className="flex items-center gap-1"><Icon name="phone" size={12} />{client.phone}</span>{client.contactValue && <span className="flex items-center gap-1"><Icon name={client.contactChannel === 'instagram' ? 'instagram' : client.contactChannel === 'telegram' ? 'send' : 'message-circle'} size={12} />{client.contactChannel}: {client.contactValue}</span>}<span className="flex items-center gap-1"><Icon name="mail" size={12} />{client.email || '—'}</span><span className="flex items-center gap-1"><Icon name="cake" size={12} />{client.birthDate ? fmtDateShort(client.birthDate) : '—'}</span><span className="flex items-center gap-1"><Icon name="megaphone" size={12} />{dictName(state, 'leadSources', client.source)}</span></div><div className="flex flex-wrap gap-1 mt-1.5">{(client.tags || []).map(t => { const td = dictList(state, 'clientTags').find(x => x.id === t); return <Badge key={t} tone="violet">{td?.name || t}</Badge>; })}{!client.tags?.length && <span className="text-[10px] muted">Без тегов</span>}</div></div></div>}
-            headerExtra={<div className="flex flex-wrap gap-1.5 pb-1">
+            headerExtra={<div className="flex flex-wrap gap-1.5 pb-1 mt-2.5">
               {can(user, 'bookings.create') && <button className="btn btn-primary btn-sm" onClick={() => ui.openBooking({ clientId: client.id })}><Icon name="calendar-plus" size={13} />Записать</button>}
               {can(user, 'subs.sell') && <button className="btn btn-sm" onClick={() => setSale({})}><Icon name="credit-card" size={13} />Продать абонемент</button>}
               {can(user, 'visits.quick') && <button className="btn btn-sm" onClick={() => ui.openCheckin({ clientId: client.id })}><Icon name="check-circle-2" size={13} />Отметить визит</button>}
@@ -3636,6 +3880,20 @@
             {tab === 'payments' && <div>
               <div className="flex items-center justify-between mb-3"><div className="text-[13px] font-semibold">Платежи · {money(ltv)}</div><button className="btn btn-sm" onClick={() => downloadFile(`payments-${client.id}.csv`, toCSV(payments, ['date', 'amount', 'type', 'method', 'description', 'status']), 'text/csv;charset=utf-8')}><Icon name="download" size={12} />CSV</button></div>
               {payments.length ? <div className="table-wrap rounded-lg border border-app"><table className="app-table"><thead><tr><th>Дата</th><th>Сумма</th><th>Тип</th><th>Метод</th><th>Описание</th><th>Статус</th></tr></thead><tbody>{payments.map(p => <tr key={p.id}><td>{fmtDateShort(p.date)}</td><td className={cx('font-semibold', p.amount < 0 && 'text-rose-500')}>{money(p.amount)}</td><td>{p.type}</td><td>{dictName(state, 'paymentMethods', p.method)}</td><td className="max-w-[180px] truncate">{p.description}</td><td><Badge tone={p.status === 'paid' ? 'green' : p.status === 'pending' ? 'amber' : 'red'}>{p.status === 'paid' ? 'Оплачен' : p.status === 'pending' ? 'Ожидает' : 'Возврат'}</Badge></td></tr>)}</tbody></table></div> : <EmptyState icon="receipt" title="Платежей нет" />}
+            </div>}
+            {tab === 'messages' && <div className="flex flex-col" style={{ minHeight: 320 }}>
+              <div className="flex-1 space-y-2 max-h-[420px] overflow-y-auto scroll-thin pr-1">
+                {clientMessages.length ? clientMessages.map(m => <div key={m.id} className={cx('flex', m.direction === 'out' && 'justify-end')}>
+                  <div className={cx('max-w-[80%] rounded-2xl px-3 py-2 text-[12px] leading-relaxed', m.direction === 'out' ? 'bg-violet-100 text-violet-900' : '')} style={m.direction === 'in' ? { background: 'var(--panel-2)' } : {}}>
+                    <div className="whitespace-pre-wrap">{m.text}</div>
+                    <div className="text-[9px] muted mt-1">{fmtDateTime(m.createdAt)} · {m.direction === 'out' ? 'Студия' : clientName(client)}</div>
+                  </div>
+                </div>) : <EmptyState icon="message-circle" title="Сообщений нет" text="Клиент может написать из приложения, ответ появится здесь." />}
+              </div>
+              <form className="flex gap-2 mt-3" onSubmit={e => { e.preventDefault(); if (!msgText.trim()) return; dispatch({ type: 'SEND_CLIENT_MESSAGE', clientId: client.id, text: msgText.trim(), direction: 'out', opId: uid('op') }, { message: 'Сообщение отправлено клиенту' }); setMsgText(''); }}>
+                <Input value={msgText} onChange={e => setMsgText(e.target.value)} placeholder="Написать клиенту…" />
+                <button className="btn btn-primary btn-icon shrink-0" type="submit" aria-label="Отправить"><Icon name="send" size={15} /></button>
+              </form>
             </div>}
             {tab === 'notes' && <div>
               <div className="text-[12px] muted mb-1.5">Заметки видны сотрудникам студии.</div>
@@ -3910,7 +4168,16 @@
       const tabs = isClient ? [{ id: 'issued', label: 'Мои абонементы' }] : [{ id: 'plans', label: 'Тарифы', badge: state.subscriptionPlans.length }, { id: 'issued', label: 'Выданные', badge: state.subscriptions.length }, { id: 'expiring', label: 'Истекают', badge: expiring.length }];
       const remind = sub => {
         const cl = state.clients.find(c => c.id === sub.clientId);
-        dispatch({ type: 'ADD_NOTIFICATION', opId: uid('op'), notification: { userId: 'u_admin', type: 'sub_expiring', text: `Напоминание: абонемент ${clientName(cl)} истекает ${fmtDateShort(sub.endDate)}`, link: `#clients/${sub.clientId}?tab=subs` } }, { message: `Напоминание отправлено: ${clientName(cl)} (имитация)` });
+        const days = Math.max(0, diffDays(todayISO(), sub.endDate));
+        dispatch({ type: 'ADD_NOTIFICATION', opId: uid('op'), notification: { userId: 'u_admin', type: 'sub_expiring', text: `Напоминание отправлено: ${clientName(cl)} · до ${fmtDateShort(sub.endDate)}`, link: `#clients/${sub.clientId}?tab=subs` } }, { message: `Напоминание отправлено: ${clientName(cl)}` });
+        dispatch({
+          type: 'ADD_NOTIFICATION', opId: uid('op'),
+          notification: {
+            ...notifTargetForClient(state, sub.clientId), type: 'sub_expiring', title: 'Абонемент истекает',
+            text: `${cl?.firstName || 'Здравствуйте'}! Абонемент истекает через ${days} ${plural(days, 'день', 'дня', 'дней')}. Продлите, чтобы не потерять место в группе.`,
+            link: '#client/subscription'
+          }
+        });
       };
       return (
         <div>
@@ -4053,6 +4320,57 @@
     }
 
     // ===== МОДУЛЬ: VISITS / CHECK-IN =====
+    function AttendanceTab({ user }) {
+      const { state, dispatch } = useApp();
+      const [date, setDate] = useState(todayISO());
+      const [instanceId, setInstanceId] = useState('');
+      const instances = state.classInstances.filter(ci => ci.date === date && ci.status !== 'cancelled' && (user.role !== 'trainer' || ci.trainerId === user.trainerId)).sort((a, b) => a.timeStart.localeCompare(b.timeStart));
+      const ci = instances.find(x => x.id === instanceId) || instances[0] || null;
+      const info = ci ? classInfo(state, ci) : null;
+      const list = ci ? state.bookings.filter(b => b.classInstanceId === ci.id && ['booked', 'attended', 'late', 'missed'].includes(b.status)) : [];
+      const marked = list.filter(b => ['attended', 'late', 'missed'].includes(b.status)).length;
+      const statusBtn = (b, status, label, icon, color) => {
+        const on = b.status === status;
+        return <button className="btn btn-sm flex-1" style={on ? { background: color + '18', color, borderColor: color + '55' } : undefined} onClick={() => dispatch({ type: 'CORRECT_ATTENDANCE', bookingId: b.id, status }, {})}><Icon name={icon} size={12} />{label}</button>;
+      };
+      return <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4">
+        <div className="panel p-3 sm:p-4">
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <Input type="date" value={date} onChange={e => { setDate(e.target.value); setInstanceId(''); }} className="w-auto" />
+            <Select value={ci?.id || ''} onChange={e => setInstanceId(e.target.value)} className="flex-1 min-w-[200px]">
+              {instances.map(x => { const inf = classInfo(state, x); return <option key={x.id} value={x.id}>{x.timeStart} · {inf.type.name} · {inf.trainer?.name}</option>; })}
+              {!instances.length && <option value="">Нет занятий</option>}
+            </Select>
+          </div>
+          {ci ? <>
+            <div className="rounded-xl p-3 mb-3 flex items-center gap-2.5" style={{ background: 'var(--panel-2)' }}>
+              <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0" style={{ background: info.type.color + '18', color: info.type.color }}><Icon name={info.type.icon} size={17} /></div>
+              <div className="flex-1 min-w-0"><div className="text-[12px] font-semibold">{info.type.name} · {ci.timeStart}</div><div className="text-[10px] muted">{info.hall?.name} · {info.trainer?.name} · записано {info.booked.length} из {ci.capacity}</div></div>
+              <Badge tone={marked === list.length && list.length ? 'green' : 'amber'}>{marked} / {list.length} отмечено</Badge>
+            </div>
+            <div className="space-y-1.5">
+              {list.length ? list.map(b => {
+                const c = state.clients.find(x => x.id === b.clientId);
+                return <div key={b.id} className="rounded-lg border border-app p-2.5">
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Avatar name={clientName(c)} size={28} color={c?.gender === 'm' ? '#0ea5e9' : '#f59e0b'} />
+                    <div className="flex-1 min-w-0"><div className="text-[12px] font-medium truncate">{clientName(c)}</div><div className="text-[9px] muted">{c?.phone}</div></div>
+                    <Badge tone={BOOKING_STATUS[b.status]?.tone || 'gray'}>{BOOKING_STATUS[b.status]?.label}</Badge>
+                  </div>
+                  <div className="flex gap-1.5">{statusBtn(b, 'attended', 'Пришёл', 'check', '#10b981')}{statusBtn(b, 'late', 'Опоздал', 'clock', '#f59e0b')}{statusBtn(b, 'missed', 'Не пришёл', 'x', '#f43f5e')}</div>
+                </div>;
+              }) : <EmptyState icon="users" title="На занятие никто не записан" />}
+            </div>
+          </> : <EmptyState icon="calendar-off" title="На эту дату занятий нет" text="Выберите другой день." />}
+        </div>
+        <div className="space-y-3">
+          <SectionCard title="Как отмечать"><div className="text-[11px] muted leading-relaxed space-y-1.5"><p>Откройте нужное занятие и нажмите статус у каждого клиента.</p><p>Статус можно поменять в любой момент: например, «не пришёл» → «опоздал».</p><p>При смене статуса визит и списание по абонементу пересчитываются автоматически.</p></div></SectionCard>
+          <SectionCard title="Итоги дня"><div className="grid grid-cols-3 gap-1.5 text-center">
+            {[['Пришли', list.filter(b => b.status === 'attended').length, '#10b981'], ['Опоздали', list.filter(b => b.status === 'late').length, '#f59e0b'], ['Не пришли', list.filter(b => b.status === 'missed').length, '#f43f5e']].map(([l, v, col]) => <div key={l} className="rounded-lg p-2" style={{ background: 'var(--panel-2)' }}><div className="text-[17px] font-bold" style={{ color: col }}>{v}</div><div className="text-[8px] uppercase font-bold muted">{l}</div></div>)}
+          </div></SectionCard>
+        </div>
+      </div>;
+    }
     function VisitsModule({ route, user }) {
       const { state, dispatch, ui, navigate } = useApp();
       const isClient = user.role === 'client';
@@ -4090,8 +4408,9 @@
       };
       return (
         <div>
-          <PageHeader title={isClient ? 'История посещений' : 'Посещения'} subtitle={isClient ? 'Все ваши визиты в студию' : `${markedCount} / ${expectedCount} отмечено сегодня`} tabList={isClient ? [{ id: 'history', label: 'История' }] : [{ id: 'today', label: 'Сегодня', badge: todayInstances.length }, { id: 'history', label: 'История', badge: state.visits.length }]} tabValue={tab} onTab={setTab}
+          <PageHeader title={isClient ? 'История посещений' : 'Посещения'} subtitle={isClient ? 'Все ваши визиты в студию' : `${markedCount} / ${expectedCount} отмечено сегодня`} tabList={isClient ? [{ id: 'history', label: 'История' }] : [{ id: 'today', label: 'Сегодня', badge: todayInstances.length }, { id: 'mark', label: 'Отметка' }, { id: 'history', label: 'История', badge: state.visits.length }]} tabValue={tab} onTab={setTab}
             actions={!isClient && can(user, 'visits.quick') ? <button className="btn btn-primary btn-sm" onClick={() => ui.openCheckin({})}><Icon name="scan-line" size={15} />Быстрый check-in</button> : null} />
+          {tab === 'mark' && !isClient && <AttendanceTab user={user} />}
           {tab === 'today' && <>
             <div className="grid grid-cols-1 xl:grid-cols-[1fr_330px] gap-4">
               <div className="space-y-3">
@@ -4107,7 +4426,7 @@
                     </div>
                     {list.length ? <div className="divide-y" style={{ borderColor: 'var(--border)' }}>{list.map(b => { const c = state.clients.find(x => x.id === b.clientId); const doneStatus = ['attended', 'late', 'missed'].includes(b.status); return <div key={b.id} className="px-4 py-2.5 flex items-center gap-2.5 flex-wrap">
                       <Avatar name={clientName(c)} size={30} color={c?.gender === 'm' ? '#0ea5e9' : '#f59e0b'} /><div className="min-w-[130px] flex-1"><div className="text-[12px] font-medium">{clientName(c)}</div><div className="text-[9px] muted">{c?.phone} · {activeSub(state, c?.id) ? planOf(state, activeSub(state, c?.id).planId).name : 'без активного абонемента'}</div></div>
-                      {doneStatus ? <Badge tone={BOOKING_STATUS[b.status].tone}>{BOOKING_STATUS[b.status].label}</Badge> : <div className="flex gap-1"><button className="btn btn-sm" style={{ color: 'var(--success)' }} onClick={() => dispatch({ type: 'MARK_ATTENDANCE', bookingId: b.id, visitId: uid('v') }, { message: `${clientName(c)}: пришёл` })}><Icon name="check" size={12} />Пришёл</button><button className="btn btn-sm" onClick={() => dispatch({ type: 'MARK_ATTENDANCE', bookingId: b.id, visitId: uid('v'), late: true }, { message: `${clientName(c)}: опоздал` })}><Icon name="clock" size={12} />Опоздал</button><button className="btn btn-sm" style={{ color: 'var(--danger)' }} onClick={() => dispatch({ type: 'MARK_NO_SHOW', bookingId: b.id }, { message: `${clientName(c)}: не пришёл` })}><Icon name="x" size={12} />Не пришёл</button></div>}
+                      {doneStatus ? <div className="flex items-center gap-1.5"><Badge tone={BOOKING_STATUS[b.status].tone}>{BOOKING_STATUS[b.status].label}</Badge><Select value={b.status} onChange={e => dispatch({ type: 'CORRECT_ATTENDANCE', bookingId: b.id, status: e.target.value }, { message: 'Статус посещения исправлен' })} className="w-auto" style={{ padding: '3px 7px', fontSize: 10 }}><option value="attended">Пришёл</option><option value="late">Опоздал</option><option value="missed">Не пришёл</option></Select></div> : <div className="flex gap-1"><button className="btn btn-sm" style={{ color: 'var(--success)' }} onClick={() => dispatch({ type: 'MARK_ATTENDANCE', bookingId: b.id, visitId: uid('v') }, { message: `${clientName(c)}: пришёл` })}><Icon name="check" size={12} />Пришёл</button><button className="btn btn-sm" onClick={() => dispatch({ type: 'MARK_ATTENDANCE', bookingId: b.id, visitId: uid('v'), late: true }, { message: `${clientName(c)}: опоздал` })}><Icon name="clock" size={12} />Опоздал</button><button className="btn btn-sm" style={{ color: 'var(--danger)' }} onClick={() => dispatch({ type: 'MARK_NO_SHOW', bookingId: b.id }, { message: `${clientName(c)}: не пришёл` })}><Icon name="x" size={12} />Не пришёл</button></div>}
                     </div>; })}</div> : <div className="px-4 py-5 text-[11px] muted text-center">На это занятие никто не записан</div>}
                   </div>;
                 }) : <div className="panel"><EmptyState icon="calendar-off" title="Сегодня занятий нет" text="Отдохните или создайте внеплановое занятие." /></div>}
@@ -4462,11 +4781,24 @@
         dispatch({ type: 'CONVERT_LEAD', leadId: lead.id, clientId }, { message: `Лид конвертирован в клиента` });
         if (withSale) setSale({ clientId });
       };
+      const contactHref = (() => {
+        const v = String(lead.contactValue || lead.phone || '').trim();
+        const handle = v.replace(/^@/, '');
+        switch (lead.contactChannel) {
+          case 'instagram': return 'https://instagram.com/' + handle.replace(/^.*instagram\.com\//, '');
+          case 'telegram': return /^https?:/i.test(v) ? v : 'https://t.me/' + handle;
+          case 'whatsapp': return 'https://wa.me/' + normalizePhone(v);
+          case 'viber': return 'viber://chat?number=' + normalizePhone(v);
+          case 'sms': return 'sms:' + normalizePhone(v);
+          default: return null;
+        }
+      })();
       return <>
         <Drawer open onClose={close} width={600} tabs={[{ id: 'info', label: 'Карточка' }, { id: 'history', label: 'История' }]} tabValue={route.query.tab || 'info'} onTab={t => navigate('leads', lead.id, { tab: t })}
-          title={<div><div className="flex items-center gap-2 flex-wrap"><span className="text-[19px] font-semibold">{lead.firstName} {lead.lastName}</span><Badge tone="violet">{status.label}</Badge></div><div className="text-[12px] muted mt-1 flex gap-3 flex-wrap"><span><Icon name="phone" size={12} className="inline mr-1" />{lead.phone}</span><span><Icon name="mail" size={12} className="inline mr-1" />{lead.email || '—'}</span><span><Icon name="megaphone" size={12} className="inline mr-1" />{dictName(state, 'leadSources', lead.source)}</span></div></div>}
+          title={<div><div className="flex items-center gap-2 flex-wrap"><span className="text-[19px] font-semibold">{lead.firstName} {lead.lastName}</span><Badge tone="violet">{status.label}</Badge></div><div className="text-[12px] muted mt-1 flex gap-3 flex-wrap"><span><Icon name="phone" size={12} className="inline mr-1" />{lead.phone}</span>{lead.contactValue && <span><Icon name={lead.contactChannel === 'instagram' ? 'instagram' : lead.contactChannel === 'telegram' ? 'send' : 'message-circle'} size={12} className="inline mr-1" />{lead.contactChannel === 'instagram' ? 'Inst' : lead.contactChannel === 'telegram' ? 'TG' : lead.contactChannel === 'viber' ? 'Viber' : lead.contactChannel === 'whatsapp' ? 'WA' : 'SMS'}: {lead.contactValue}</span>}<span><Icon name="mail" size={12} className="inline mr-1" />{lead.email || '—'}</span><span><Icon name="megaphone" size={12} className="inline mr-1" />{dictName(state, 'leadSources', lead.source)}</span></div></div>}
           headerExtra={<div className="flex flex-wrap gap-1.5 pb-1">
             <button className="btn btn-sm" onClick={() => { if (lead.status === 'new') setStage('contacted'); dispatch({ type: 'ADD_NOTIFICATION', opId: uid('op'), notification: { userId: 'u_admin', type: 'call', text: `Звонок лиду ${lead.firstName} ${lead.lastName}`, link: '#leads' } }, { message: 'Звонок зафиксирован' }); }}><Icon name="phone-call" size={13} />Позвонить</button>
+            {contactHref && <a className="btn btn-sm" href={contactHref} target="_blank" rel="noreferrer"><Icon name="send" size={13} />Написать</a>}
             <button className="btn btn-sm btn-primary" onClick={() => setTrialOpen(true)}><Icon name="calendar-plus" size={13} />На пробное</button>
             <button className="btn btn-sm" onClick={() => setEditOpen(true)}><Icon name="pencil" size={13} />Изменить</button>
             <button className="btn btn-sm" onClick={() => setStage('rejected')}><Icon name="x-circle" size={13} />Отказ</button>
@@ -4542,40 +4874,26 @@
     }
 
     // ===== МОДУЛЬ: MARKETING =====
-    const SEGMENTS = [
-      { id: 'active', name: 'Все активные', icon: 'users', desc: 'Клиенты с активным абонементом' },
-      { id: 'sleeping', name: 'Спящие', icon: 'moon', desc: 'Абонемент есть, но > 30 дней без визита' },
-      { id: 'churned_90d', name: 'Churned 90 дней', icon: 'user-minus', desc: 'Абонемент истёк и не продлён' },
-      { id: 'expiring', name: 'Истекает на этой неделе', icon: 'clock-alert', desc: 'Активные до 7 дней' },
-      { id: 'birthday', name: 'День рождения в месяце', icon: 'cake', desc: 'Дни рождения текущего месяца' },
-      { id: 'unlimited', name: 'Купили безлимит', icon: 'infinity', desc: 'Действующий безлимитный абонемент' }
-    ];
-    function segmentClients(state, seg) {
-      return state.clients.filter(c => {
-        if (seg === 'active') return clientStatus(state, c) === 'active';
-        if (seg === 'sleeping') return clientStatus(state, c) === 'sleeping';
-        if (seg === 'churned_90d') return clientStatus(state, c) === 'churned';
-        if (seg === 'expiring') return state.subscriptions.some(s => s.clientId === c.id && s.status === 'active' && s.endDate >= todayISO() && diffDays(todayISO(), s.endDate) <= 7);
-        if (seg === 'birthday') return c.birthDate && parseISO(c.birthDate).getMonth() === parseISO(todayISO()).getMonth();
-        if (seg === 'unlimited') return state.subscriptions.some(s => s.clientId === c.id && s.status === 'active' && s.endDate >= todayISO() && s.visitsTotal == null);
-        return true;
-      });
-    }
-    function CampaignFormModal({ open, onClose }) {
+    function CampaignFormModal({ open, onClose, initial }) {
       const { state, dispatch } = useApp();
-      const [f, setF] = useState({ name: '', channel: 'sms', segment: 'active', message: 'Здравствуйте, {name}! Ваш абонемент действует до {subscription_end}. Ждём вас в FitStudio.' });
-      useEffect(() => { if (open) setF({ name: '', channel: 'sms', segment: 'active', message: 'Здравствуйте, {name}! Ваш абонемент действует до {subscription_end}. Ждём вас в FitStudio.' }); }, [open]);
+      const empty = { name: '', channel: 'sms', segment: 'active', message: 'Здравствуйте, {name}! Ваш абонемент действует до {subscription_end}. Ждём вас в FitStudio.' };
+      const [f, setF] = useState(empty);
+      useEffect(() => { if (open) setF(initial ? { ...initial, segment: initial.targetSegment || 'active' } : empty); }, [open, initial?.id]);
       const set = (k, v) => setF(x => ({ ...x, [k]: v }));
       const recipients = segmentClients(state, f.segment);
       const sample = recipients[0] || state.clients[0];
       const preview = f.message.replaceAll('{name}', sample ? `${sample.lastName} ${sample.firstName}` : 'Клиент').replaceAll('{subscription_end}', sample && activeSub(state, sample.id) ? fmtDateShort(activeSub(state, sample.id).endDate) : '31.12.2026');
-      const send = () => {
+      const save = () => {
         if (!f.name.trim() || !f.message.trim()) return;
-        const camp = { id: uid('cmp'), name: f.name.trim(), channel: f.channel, targetSegment: f.segment, message: f.message, sentAt: todayISO(), sentCount: recipients.length, converted: Math.max(0, Math.round(recipients.length * (0.08 + (f.channel === 'sms' ? .04 : .01)))) };
-        dispatch({ type: 'SEND_CAMPAIGN', campaign: camp, opId: uid('op') }, { message: `Кампания отправлена: ${recipients.length} ${f.channel === 'sms' ? 'SMS' : 'писем'} (имитация)` });
+        if (initial) {
+          dispatch({ type: 'UPSERT', collection: 'campaigns', item: { ...initial, name: f.name.trim(), channel: f.channel, targetSegment: f.segment, message: f.message } }, { message: 'Кампания обновлена' });
+        } else {
+          const camp = { id: uid('cmp'), name: f.name.trim(), channel: f.channel, targetSegment: f.segment, message: f.message, sentAt: todayISO(), sentCount: recipients.length, converted: Math.max(0, Math.round(recipients.length * (0.08 + (f.channel === 'sms' ? .04 : .01)))) };
+          dispatch({ type: 'SEND_CAMPAIGN', campaign: camp, opId: uid('op') }, { message: `Кампания отправлена: ${recipients.length} ${f.channel === 'sms' ? 'SMS' : 'писем'} (имитация)` });
+        }
         onClose();
       };
-      return <Modal open={open} onClose={onClose} title="Новая кампания" subtitle="Сегмент, сообщение и предпросмотр" icon="megaphone" size="lg" footer={<><button className="btn" onClick={onClose}>Отмена</button><button className="btn btn-primary" onClick={send} disabled={!recipients.length}><Icon name="send" size={14} />Отправить ({recipients.length})</button></>}>
+      return <Modal open={open} onClose={onClose} title={initial ? 'Редактировать кампанию' : 'Новая кампания'} subtitle="Сегмент, сообщение и предпросмотр" icon="megaphone" size="lg" footer={<><button className="btn" onClick={onClose}>Отмена</button><button className="btn btn-primary" onClick={save} disabled={!initial && !recipients.length}>{initial ? <><Icon name="save" size={14} />Сохранить</> : <><Icon name="send" size={14} />Отправить ({recipients.length})</>}</button></>}>
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4">
           <div className="space-y-3">
             <Field label="Название кампании" required><Input value={f.name} onChange={e => set('name', e.target.value)} placeholder="Возврат спящих — декабрь" /></Field>
@@ -4633,7 +4951,7 @@
     function MarketingModule({ route, user }) {
       const { state, dispatch, ui } = useApp();
       const [tab, setTab] = useState(route.query.tab || 'campaigns');
-      const [campOpen, setCampOpen] = useState(false);
+      const [campOpen, setCampOpen] = useState(null);
       const [promo, setPromo] = useState(null);
       const [bcForm, setBcForm] = useState({ ...BC_TPL.discount, template: 'discount' });
       const campaigns = state.campaigns.slice().sort((a, b) => (b.sentAt || '').localeCompare(a.sentAt || ''));
@@ -4650,18 +4968,18 @@
       };
       return <div>
         <PageHeader title="Маркетинг" subtitle={`${campaigns.length} кампаний · ${totalSent} отправок · конверсия ${pct(totalConv, totalSent)}%`} tabList={[{ id: 'campaigns', label: 'Кампании' }, { id: 'auto', label: 'Автокампании' }, { id: 'broadcasts', label: 'Рассылки в приложение' }, { id: 'promos', label: 'Промокоды' }, { id: 'metrics', label: 'Метрики' }]} tabValue={tab} onTab={setTab}
-          actions={<>{tab === 'campaigns' && <button className="btn btn-primary btn-sm" onClick={() => setCampOpen(true)}><Icon name="plus" size={15} />Кампания</button>}{tab === 'promos' && <button className="btn btn-primary btn-sm" onClick={() => setPromo({})}><Icon name="plus" size={15} />Промокод</button>}</>} />
+          actions={<>{tab === 'campaigns' && <button className="btn btn-primary btn-sm" onClick={() => setCampOpen({})}><Icon name="plus" size={15} />Кампания</button>}{tab === 'promos' && <button className="btn btn-primary btn-sm" onClick={() => setPromo({})}><Icon name="plus" size={15} />Промокод</button>}</>} />
         {tab === 'campaigns' && <div className="grid grid-cols-1 xl:grid-cols-[1.5fr_1fr] gap-4">
-          <div className="panel overflow-hidden"><div className="table-wrap"><table className="app-table"><thead><tr><th>Кампания</th><th>Канал</th><th>Сегмент</th><th>Дата</th><th>Отправлено</th><th>Конверсия</th></tr></thead><tbody>
-            {campaigns.map(c => <tr key={c.id}><td><div className="text-[12px] font-medium">{c.name}</div><div className="text-[9px] muted max-w-[220px] truncate">{c.message}</div></td><td><Badge tone={c.channel === 'sms' ? 'violet' : 'sky'}>{dictName(state, 'marketingChannels', c.channel)}</Badge></td><td className="text-[11px]">{SEGMENTS.find(s => s.id === c.targetSegment)?.name || c.targetSegment}</td><td className="text-[10px] muted">{fmtDateShort(c.sentAt)}</td><td className="text-[11px] font-semibold">{c.sentCount}</td><td><div className="flex items-center gap-2"><Badge tone="green">{pct(c.converted, Math.max(1, c.sentCount))}%</Badge><span className="text-[10px] muted">{c.converted}</span></div></td></tr>)}
-          </tbody></table></div>{!campaigns.length && <EmptyState icon="megaphone" title="Кампаний нет" action={<button className="btn btn-primary btn-sm" onClick={() => setCampOpen(true)}>Создать кампанию</button>} />}</div>
+          <div className="panel overflow-hidden"><div className="table-wrap"><table className="app-table"><thead><tr><th>Кампания</th><th>Канал</th><th>Сегмент</th><th>Дата</th><th>Отправлено</th><th>Конверсия</th><th></th></tr></thead><tbody>
+            {campaigns.map(c => <tr key={c.id}><td><div className="text-[12px] font-medium">{c.name}</div><div className="text-[9px] muted max-w-[220px] truncate">{c.message}</div></td><td><Badge tone={c.channel === 'sms' ? 'violet' : 'sky'}>{dictName(state, 'marketingChannels', c.channel)}</Badge></td><td className="text-[11px]">{SEGMENTS.find(s => s.id === c.targetSegment)?.name || c.targetSegment}</td><td className="text-[10px] muted">{fmtDateShort(c.sentAt)}</td><td className="text-[11px] font-semibold">{c.sentCount}</td><td><div className="flex items-center gap-2"><Badge tone="green">{pct(c.converted, Math.max(1, c.sentCount))}%</Badge><span className="text-[10px] muted">{c.converted}</span></div></td><td><div className="flex gap-1"><button className="btn btn-sm btn-icon" title="Редактировать" onClick={() => setCampOpen(c)}><Icon name="pencil" size={12} /></button><button className="btn btn-sm btn-icon" title="Удалить" onClick={() => dispatch({ type: 'REMOVE', collection: 'campaigns', id: c.id }, { message: 'Кампания удалена', undoAction: { type: 'UPSERT', collection: 'campaigns', item: c } })}><Icon name="trash-2" size={12} /></button></div></td></tr>)}
+          </tbody></table></div>{!campaigns.length && <EmptyState icon="megaphone" title="Кампаний нет" action={<button className="btn btn-primary btn-sm" onClick={() => setCampOpen({})}>Создать кампанию</button>} />}</div>
           <div className="space-y-3">
             <SectionCard title="Эффективность каналов"><div className="space-y-2.5">{channelStats.map(c => <div key={c.id}><div className="flex justify-between text-[11px] mb-1"><span>{c.name}</span><span className="muted">{c.conv}/{c.sent} · {c.rate}%</span></div><Progress value={c.rate} max={100} color="#8b5cf6" /></div>)}</div></SectionCard>
             <SectionCard title="LTV по источникам"><div className="space-y-2">{sourceLtv.sort((a, b) => b.ltv - a.ltv).map(s => <div key={s.id} className="flex items-center gap-2"><span className="text-[10px] w-[82px] truncate">{s.name}</span><div className="flex-1"><Progress value={s.ltv} max={Math.max(1, sourceLtv[0]?.ltv || 1)} color="#10b981" /></div><span className="text-[10px] font-semibold w-[58px] text-right">{money(s.ltv)}</span></div>)}</div></SectionCard>
           </div>
         </div>}
         {tab === 'auto' && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {[['birthday', 'День рождения', 'За 3 дня до дня рождения клиента', 'cake', '#f43f5e'], ['expiring', 'Истекает абонемент', 'Напоминания за 7 / 3 / 1 день', 'clock-alert', '#f59e0b'], ['sleeping', 'Спящий клиент', 'На 30-й день без визита', 'moon', '#8b5cf6'], ['winback', 'Возврат клиента', 'На 60-й день после истечения', 'undo-2', '#0ea5e9']].map(([key, title, desc, ic, col]) => <div key={key} className="panel p-4 flex items-center gap-3"><div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: col + '18', color: col }}><Icon name={ic} size={19} /></div><div className="flex-1"><div className="text-[13px] font-semibold">{title}</div><div className="text-[10px] muted">{desc}</div></div><Toggle checked={!!auto[key]} onChange={v => dispatch({ type: 'SET_SETTINGS', patch: { autoCampaigns: { ...auto, [key]: v } } }, { message: `Автокампания «${title}» ${v ? 'включена' : 'выключена'}` })} /></div>)}
+          {[['birthday', 'День рождения', 'Поздравление клиенту в приложение в день рождения', 'cake', '#f43f5e'], ['expiring', 'Истекает абонемент', 'Напоминание клиенту за 7 / 3 / 1 день', 'clock-alert', '#f59e0b'], ['sleeping', 'Спящий клиент', '«Мы скучаем» после 30 дней без визита', 'moon', '#8b5cf6'], ['winback', 'Возврат клиента', 'Скидка через 60 дней после окончания абонемента', 'undo-2', '#0ea5e9']].map(([key, title, desc, ic, col]) => <div key={key} className="panel p-4 flex items-center gap-3"><div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: col + '18', color: col }}><Icon name={ic} size={19} /></div><div className="flex-1"><div className="text-[13px] font-semibold">{title}</div><div className="text-[10px] muted">{desc}</div></div><Toggle checked={!!auto[key]} onChange={v => dispatch({ type: 'SET_SETTINGS', patch: { autoCampaigns: { ...auto, [key]: v } } }, { message: `Автокампания «${title}» ${v ? 'включена' : 'выключена'}` })} /></div>)}
         </div>}
         {tab === 'broadcasts' && <div className="grid grid-cols-1 xl:grid-cols-[1.25fr_1fr] gap-4">
           <SectionCard title="Новая рассылка" subtitle="Уведомление в клиентском приложении и на экране «Главное»">
@@ -4712,7 +5030,7 @@
           <ChartBox title="LTV по источникам" type="bar" height={240} data={{ labels: sourceLtv.map(s => s.name), datasets: [{ label: 'Средний LTV, р', data: sourceLtv.map(s => s.ltv), backgroundColor: '#10b981', borderRadius: 5 }] }} />
           <SectionCard title="Кампании и возврат" className="xl:col-span-2"><div className="table-wrap"><table className="app-table"><thead><tr><th>Кампания</th><th>Канал</th><th>Отправлено</th><th>Конверсий</th><th>Конверсия</th><th>Оценка выручки</th></tr></thead><tbody>{campaigns.map(c => <tr key={c.id}><td className="text-[11px] font-medium">{c.name}</td><td>{dictName(state, 'marketingChannels', c.channel)}</td><td>{c.sentCount}</td><td>{c.converted}</td><td><Badge tone="green">{pct(c.converted, Math.max(1, c.sentCount))}%</Badge></td><td className="font-semibold">{money(c.converted * 8000)}</td></tr>)}</tbody></table></div></SectionCard>
         </div>}
-        <CampaignFormModal open={campOpen} onClose={() => setCampOpen(false)} />
+        <CampaignFormModal open={!!campOpen} onClose={() => setCampOpen(null)} initial={campOpen && campOpen.id ? campOpen : null} />
         <PromoFormModal open={!!promo} onClose={() => setPromo(null)} initial={promo && promo.id ? promo : null} />
       </div>;
     }
@@ -5094,7 +5412,7 @@
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3"><Stat label="Провайдер" value={acc.provider} icon="briefcase" color="#0ea5e9" /><Stat label="Бухгалтерия / мес" value={money(acc.monthlyFee)} icon="calculator" color="#8b5cf6" /><Stat label="Юрист / мес" value={money(legalOpex)} icon="scale" color="#f59e0b" /><Stat label="Итого аутсорс" value={money(totalOut)} icon="wallet" color="#10b981" /></div>
         <div className="grid grid-cols-1 xl:grid-cols-[1.2fr_1fr] gap-4">
           <SectionCard title="Документооборот" right={<div className="flex gap-1.5"><button className="btn btn-sm" onClick={() => ui.toast('Файл сформирован (имитация скачивания)')}><Icon name="download" size={12} />Скачать</button>{canDocs && <button className="btn btn-primary btn-sm" onClick={() => setDocModal({})}><Icon name="plus" size={13} />Документ</button>}</div>}>
-            <div className="table-wrap"><table className="app-table"><thead><tr><th>Тип</th><th>Период</th><th>Сумма</th><th>Статус</th><th>Подписан</th><th></th></tr></thead><tbody>{docs.map(d => { const ds = docStatus[d.status] || docStatus.pending; return <tr key={d.id}><td className="text-[11px]">{dictName(state, 'documentTypes', d.type)}</td><td className="text-[10px]">{d.period}</td><td className="text-[11px] font-semibold">{money(d.amount || 0)}</td><td><Badge tone={ds[1]}>{ds[0]}</Badge></td><td className="text-[10px] muted">{d.signedAt ? fmtDateShort(d.signedAt) : '—'}</td><td><div className="flex gap-1">{canDocs && <><button className="btn btn-sm btn-icon" title="Подписать" onClick={() => dispatch({ type: 'FIN_UPSERT_ITEM', path: 'accounting.documents', item: { ...d, status: 'signed', signedAt: todayISO() } }, { message: 'Документ подписан' })}><Icon name="pen-line" size={12} /></button><button className="btn btn-sm btn-icon" title="Оплатить" onClick={() => dispatch({ type: 'FIN_UPSERT_ITEM', path: 'accounting.documents', item: { ...d, status: 'paid' } }, { message: 'Документ отмечен оплаченным' })}><Icon name="banknote" size={12} /></button></>}<button className="btn btn-sm btn-icon" title="Скачать" onClick={() => ui.toast(`${dictName(state, 'documentTypes', d.type)} · ${d.period} (имитация скачивания)`)}><Icon name="download" size={12} /></button>{canDocs && <button className="btn btn-sm btn-icon" title="Удалить" onClick={() => dispatch({ type: 'FIN_REMOVE_ITEM', path: 'accounting.documents', id: d.id }, { message: 'Документ удалён', undoAction: { type: 'FIN_UPSERT_ITEM', path: 'accounting.documents', item: d } })}><Icon name="trash-2" size={12} /></button>}</div></td></tr>; })}</tbody></table></div>{!docs.length && <EmptyState icon="file-text" title="Документов нет" action={canDocs ? <button className="btn btn-primary btn-sm" onClick={() => setDocModal({})}>Добавить документ</button> : null} />}
+            <div className="table-wrap"><table className="app-table"><thead><tr><th>Тип</th><th>Период</th><th>Сумма</th><th>Статус</th><th>Подписан</th><th></th></tr></thead><tbody>{docs.map(d => { const ds = docStatus[d.status] || docStatus.pending; return <tr key={d.id}><td className="text-[11px]">{dictName(state, 'documentTypes', d.type)}</td><td className="text-[10px]">{d.period}</td><td className="text-[11px] font-semibold">{money(d.amount || 0)}</td><td><Badge tone={ds[1]}>{ds[0]}</Badge></td><td className="text-[10px] muted">{d.signedAt ? fmtDateShort(d.signedAt) : '—'}</td><td><div className="flex gap-1">{canDocs && <><button className="btn btn-sm btn-icon" title="Редактировать" onClick={() => setDocModal(d)}><Icon name="pencil" size={12} /></button><button className="btn btn-sm btn-icon" title="Подписать" onClick={() => dispatch({ type: 'FIN_UPSERT_ITEM', path: 'accounting.documents', item: { ...d, status: 'signed', signedAt: todayISO() } }, { message: 'Документ подписан' })}><Icon name="pen-line" size={12} /></button><button className="btn btn-sm btn-icon" title="Оплатить" onClick={() => dispatch({ type: 'FIN_UPSERT_ITEM', path: 'accounting.documents', item: { ...d, status: 'paid' } }, { message: 'Документ отмечен оплаченным' })}><Icon name="banknote" size={12} /></button></>}<button className="btn btn-sm btn-icon" title="Скачать" onClick={() => ui.toast(`${dictName(state, 'documentTypes', d.type)} · ${d.period} (имитация скачивания)`)}><Icon name="download" size={12} /></button>{canDocs && <button className="btn btn-sm btn-icon" title="Удалить" onClick={() => dispatch({ type: 'FIN_REMOVE_ITEM', path: 'accounting.documents', id: d.id }, { message: 'Документ удалён', undoAction: { type: 'FIN_UPSERT_ITEM', path: 'accounting.documents', item: d } })}><Icon name="trash-2" size={12} /></button>}</div></td></tr>; })}</tbody></table></div>{!docs.length && <EmptyState icon="file-text" title="Документов нет" action={canDocs ? <button className="btn btn-primary btn-sm" onClick={() => setDocModal({})}>Добавить документ</button> : null} />}
           </SectionCard>
           <div className="space-y-3">
             <SectionCard title="Что входит в аутсорс" right={canEdit ? <button className="btn btn-sm" onClick={() => setProviderModal(true)}><Icon name="pencil" size={12} />Изменить</button> : null}><div className="flex flex-wrap gap-1.5">{acc.services.map((s, i) => <Badge key={i} tone="green">✓ {s}</Badge>)}<Badge tone="gray">✗ Налоговая оптимизация</Badge><Badge tone="gray">✗ Проверки</Badge></div><div className="text-[10px] muted mt-2">Договор с {fmtDateShort(acc.contractStart)} · {acc.provider}</div><button className="text-[10px] font-medium mt-1.5" style={{ color: 'var(--accent)' }} onClick={() => navigate('finance', '', { tab: 'opex' })}>Расходы на юриста — в разделе OPEX →</button></SectionCard>
@@ -5472,6 +5790,27 @@
       const [password, setPassword] = useState('');
       const [err, setErr] = useState({});
       useEffect(() => { if (open) { setF(initial ? { ...initial } : { name: '', email: '', role: 'admin', avatarColor: '#8b5cf6', clientId: '', trainerId: '' }); setPassword(''); setErr({}); } }, [open, initial?.id]);
+      const sections = (f.role === 'client' ? CLIENT_NAV : NAV_GROUPS).flatMap(g => g.items);
+      const sectionState = id => {
+        const perm = 'nav.' + id;
+        const def = can(f.role || 'admin', perm);
+        if ((f.grants || []).includes(perm)) return true;
+        if ((f.revokes || []).includes(perm)) return false;
+        return def;
+      };
+      const toggleSection = id => {
+        const perm = 'nav.' + id;
+        const def = can(f.role || 'admin', perm);
+        const current = sectionState(id);
+        setF(x => {
+          const grants = new Set(x.grants || []);
+          const revokes = new Set(x.revokes || []);
+          grants.delete(perm); revokes.delete(perm);
+          if (!current && !def) grants.add(perm);
+          if (current && def) revokes.add(perm);
+          return { ...x, grants: [...grants], revokes: [...revokes] };
+        });
+      };
       const save = async () => {
         const e = {};
         if (!f.name?.trim()) e.name = 'Укажите имя';
@@ -5484,11 +5823,28 @@
       };
       return <Modal open={open} onClose={onClose} title={initial ? 'Пользователь' : 'Новый пользователь'} icon="user-cog" size="md" footer={<><button className="btn" onClick={onClose}>Отмена</button><button className="btn btn-primary" onClick={save}>Сохранить</button></>}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><Field label="Имя" required error={err.name}><Input value={f.name || ''} onChange={e => setF(x => ({ ...x, name: e.target.value }))} /></Field><Field label="Email" required error={err.email}><Input value={f.email || ''} onChange={e => setF(x => ({ ...x, email: e.target.value }))} /></Field><Field label="Роль"><Select value={f.role || 'admin'} onChange={e => setF(x => ({ ...x, role: e.target.value }))}>{Object.entries(ROLE_META).map(([id, m]) => <option key={id} value={id}>{m.label}</option>)}</Select></Field><Field label="Цвет аватара"><Input type="color" value={f.avatarColor || '#8b5cf6'} onChange={e => setF(x => ({ ...x, avatarColor: e.target.value }))} /></Field><Field label="Пароль" hint={initial ? 'Пусто — оставить текущий' : 'По умолчанию 1234'}><Input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••" /></Field>{f.role === 'trainer' && <Field label="Привязать тренера"><Select value={f.trainerId || ''} onChange={e => setF(x => ({ ...x, trainerId: e.target.value }))}><option value="">Не привязан</option>{state.trainers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></Field>}{f.role === 'client' && <Field label="Привязать клиента"><Select value={f.clientId || ''} onChange={e => setF(x => ({ ...x, clientId: e.target.value }))}><option value="">Не привязан</option>{state.clients.slice(0, 100).map(c => <option key={c.id} value={c.id}>{clientName(c)}</option>)}</Select></Field>}</div>
+        <div className="mt-4 rounded-xl border border-app p-3">
+          <div className="text-[12px] font-semibold flex items-center gap-1.5"><Icon name="layout-dashboard" size={13} />Доступ к разделам</div>
+          <div className="text-[10px] muted mt-0.5 mb-2">Галочки задают видимость разделов. Возможности внутри раздела всё равно ограничены ролью.</div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+            {sections.map(sec => {
+              const on = sectionState(sec.id);
+              const def = can(f.role || 'admin', 'nav.' + sec.id);
+              const overridden = on !== def;
+              return <label key={sec.id} className="flex items-center gap-1.5 rounded-lg border px-2 py-1.5 cursor-pointer" style={{ borderColor: overridden ? 'var(--accent)' : 'var(--border)', background: overridden ? '#f5f3ff' : 'transparent' }}>
+                <input type="checkbox" checked={on} onChange={() => toggleSection(sec.id)} />
+                <Icon name={sec.icon} size={12} className="muted" />
+                <span className="text-[11px] leading-tight">{sec.label}</span>
+              </label>;
+            })}
+          </div>
+          {(f.grants?.length || f.revokes?.length) ? <button className="text-[10px] font-medium mt-2" style={{ color: 'var(--accent)' }} onClick={() => setF(x => ({ ...x, grants: [], revokes: [] }))}>Сбросить индивидуальные настройки</button> : null}
+        </div>
       </Modal>;
     }
     function SettingsModule({ route, user }) {
       const { state, dispatch, ui } = useApp();
-      const [tab, setTab] = useState(route.query.tab || 'studio');
+      const [rawTab, setRawTab] = useState(route.query.tab || 'studio');
       const [studio, setStudio] = useState({ name: state.meta.studioName, start: state.settings.workingHours.start, end: state.settings.workingHours.end, timezone: state.settings.timezone, currency: state.settings.currency });
       const [hallModal, setHallModal] = useState(null);
       const [typeModal, setTypeModal] = useState(null);
@@ -5501,6 +5857,7 @@
       const clientAuth = state.settings.clientAuth || { verification: 'none', allowRegistration: true, contactTelegram: '', contactInstagram: '' };
       const [contactForm, setContactForm] = useState({ telegram: clientAuth.contactTelegram || '', instagram: clientAuth.contactInstagram || '' });
       const [clientCfg, setClientCfg] = useState(null);
+      const [cancelHours, setCancelHours] = useState(String(clientAuth.cancelBeforeHours ?? 3));
       useEffect(() => { apiRequest('/api/auth/client-config').then(r => setClientCfg(r.data)).catch(() => {}); }, []);
       const saveClientAuth = patch => dispatch({ type: 'SET_SETTINGS', patch: { clientAuth: { ...clientAuth, ...patch } } }, { message: 'Настройки клиентского портала сохранены' });
       const verificationLabel = { none: 'без кода', sms: 'SMS', viber: 'Viber', telegram: 'Telegram' }[clientAuth.verification] || 'без кода';
@@ -5514,9 +5871,13 @@
         try { const txt = await readFileAsText(file); const parsed = JSON.parse(txt); if (!parsed.meta) throw new Error('Нет meta'); if (!confirm('Импортировать состояние? Текущие данные будут заменены.')) return; dispatch({ type: 'IMPORT_STATE', state: parsed }, { message: 'Данные импортированы' }); }
         catch (e) { ui.toast('Ошибка импорта: ' + e.message, { tone: 'danger' }); }
       };
-      const tabs = [{ id: 'studio', label: 'Студия' }, { id: 'rooms', label: 'Залы и занятия' }, { id: 'users', label: 'Пользователи' }, { id: 'notifications', label: 'Уведомления' }, { id: 'integrations', label: 'Интеграции' }, { id: 'portal', label: 'Клиентский портал' }, { id: 'data', label: 'Данные' }];
+      const canSettings = can(user, 'settings.view');
+      const canUsers = can(user, 'users.manage');
+      const allTabs = [{ id: 'studio', label: 'Студия' }, { id: 'rooms', label: 'Залы и занятия' }, { id: 'users', label: 'Пользователи' }, { id: 'notifications', label: 'Уведомления' }, { id: 'integrations', label: 'Интеграции' }, { id: 'portal', label: 'Клиентский портал' }, { id: 'data', label: 'Данные' }];
+      const tabs = allTabs.filter(t => t.id === 'users' ? canUsers : canSettings);
+      const tab = tabs.some(t => t.id === rawTab) ? rawTab : (tabs[0]?.id || 'users');
       return <div>
-        <PageHeader title="Настройки" subtitle="Параметры студии, справочники и данные" tabList={tabs} tabValue={tab} onTab={t => { setTab(t); navigate('settings', '', { tab: t }); }} />
+        <PageHeader title={canSettings ? 'Настройки' : 'Пользователи'} subtitle={canSettings ? 'Параметры студии, справочники и данные' : 'Сотрудники, роли и доступы'} tabList={tabs} tabValue={tab} onTab={t => { setRawTab(t); navigate('settings', '', { tab: t }); }} />
         {tab === 'studio' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4"><SectionCard title="Информация о студии"><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><Field label="Название студии"><Input value={studio.name} onChange={e => setStudio(x => ({ ...x, name: e.target.value }))} /></Field><Field label="Часовой пояс"><Select value={studio.timezone} onChange={e => setStudio(x => ({ ...x, timezone: e.target.value }))}><option>Europe/Minsk</option><option>UTC</option></Select></Field><Field label="Рабочие часы с"><Input type="time" value={studio.start} onChange={e => setStudio(x => ({ ...x, start: e.target.value }))} /></Field><Field label="Рабочие часы до"><Input type="time" value={studio.end} onChange={e => setStudio(x => ({ ...x, end: e.target.value }))} /></Field><Field label="Валюта"><Select value={studio.currency} onChange={e => setStudio(x => ({ ...x, currency: e.target.value }))}><option value="р">р Рубль</option><option value="$">$ Доллар</option><option value="€">€ Евро</option></Select></Field><Field label="Тема"><Select value={state.settings.theme} onChange={e => dispatch({ type: 'SET_SETTINGS', patch: { theme: e.target.value } }, { message: 'Тема переключена' })}><option value="light">Светлая</option><option value="dark">Тёмная</option></Select></Field></div><div className="flex justify-end mt-3"><button className="btn btn-primary btn-sm" onClick={saveStudio}><Icon name="save" size={13} />Сохранить</button></div></SectionCard><SectionCard title="Матрица прав"><div className="overflow-x-auto scroll-thin"><table className="app-table"><thead><tr><th>Действие</th>{Object.values(ROLE_META).map(r => <th key={r.label} className="text-center">{r.label}</th>)}</tr></thead><tbody>{[['Дашборд', 'dashboard.view'], ['Клиенты', 'clients.edit'], ['Расписание', 'schedule.edit'], ['Финансы', 'finance.view'], ['Настройки', 'settings.view'], ['Документы', 'finance.documents']].map(([l, p]) => <tr key={p}><td>{l}</td>{Object.keys(ROLE_META).map(r => <td key={r} className="text-center">{can(r, p) ? '✅' : '—'}</td>)}</tr>)}</tbody></table></div></SectionCard></div>}
         {tab === 'rooms' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4"><SectionCard title="Залы" right={<button className="btn btn-primary btn-sm" onClick={() => setHallModal({})}><Icon name="plus" size={13} />Зал</button>}><div className="space-y-2">{state.halls.map(h => <div key={h.id} className="flex items-center gap-2 rounded-lg border border-app p-2.5"><div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: (h.color || '#8b5cf6') + '18', color: h.color || '#8b5cf6' }}><Icon name="door-open" size={15} /></div><div className="flex-1"><div className="text-[12px] font-medium">{h.name}</div><div className="text-[10px] muted">{h.capacity} мест · {h.type}</div></div><button className="btn btn-sm btn-icon" onClick={() => setHallModal(h)}><Icon name="pencil" size={12} /></button><button className="btn btn-sm btn-icon" onClick={() => { const used = state.classInstances.some(ci => ci.hallId === h.id); dispatch({ type: 'UPSERT', collection: 'halls', item: { ...h, active: false } }, { message: used ? 'Зал используется, поэтому архивирован' : 'Зал архивирован' }); }}><Icon name="archive" size={12} /></button></div>)}</div></SectionCard><SectionCard title="Типы занятий" right={<button className="btn btn-primary btn-sm" onClick={() => setTypeModal({})}><Icon name="plus" size={13} />Тип</button>}><div className="space-y-2">{state.classTypes.map(t => <div key={t.id} className="flex items-center gap-2 rounded-lg border border-app p-2.5"><div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: t.color + '18', color: t.color }}><Icon name={t.icon} size={15} /></div><div className="flex-1"><div className="text-[12px] font-medium">{t.name}</div><div className="text-[10px] muted">{t.durationMin} мин · {t.difficulty}</div></div><button className="btn btn-sm btn-icon" onClick={() => setTypeModal(t)}><Icon name="pencil" size={12} /></button><button className="btn btn-sm btn-icon" onClick={() => { const used = state.classTemplates.some(x => x.classTypeId === t.id) || state.classInstances.some(x => x.classTypeId === t.id); if (used) dispatch({ type: 'UPSERT', collection: 'classTypes', item: { ...t, active: false } }, { message: 'Тип используется, архивирован' }); else dispatch({ type: 'REMOVE', collection: 'classTypes', id: t.id }, { message: 'Тип удалён', undoAction: { type: 'UPSERT', collection: 'classTypes', item: t } }); }}><Icon name="archive" size={12} /></button></div>)}</div></SectionCard></div>}
         {tab === 'users' && <div className="panel overflow-hidden"><div className="p-3 border-b border-app flex items-center justify-between"><div className="text-[13px] font-semibold">Пользователи и роли</div><button className="btn btn-primary btn-sm" onClick={() => setUserModal({})}><Icon name="plus" size={13} />Пользователь</button></div><div className="table-wrap"><table className="app-table"><thead><tr><th>Сотрудник</th><th>Email</th><th>Роль</th><th>Связь</th><th></th></tr></thead><tbody>{state.users.map(u => <tr key={u.id}><td><div className="flex items-center gap-2"><Avatar name={u.name} color={u.avatarColor} size={28} /><span className="text-[12px] font-medium">{u.name}</span></div></td><td className="text-[11px]">{u.email}</td><td><Badge tone="violet">{ROLE_META[u.role]?.label || u.role}</Badge></td><td className="text-[10px] muted">{u.trainerId ? trainerName(state, u.trainerId) : u.clientId ? clientName(state.clients.find(c => c.id === u.clientId)) : '—'}</td><td><div className="flex gap-1"><button className="btn btn-sm btn-icon" onClick={() => setUserModal(u)}><Icon name="pencil" size={12} /></button>{u.id !== user.id && <button className="btn btn-sm btn-icon" onClick={() => dispatch({ type: 'REMOVE', collection: 'users', id: u.id }, { message: 'Пользователь удалён', undoAction: { type: 'UPSERT', collection: 'users', item: u } })}><Icon name="trash-2" size={12} /></button>}</div></td></tr>)}</tbody></table></div></div>}
@@ -5526,6 +5887,7 @@
           <SectionCard title="Вход и регистрация клиентов" subtitle="Клиентский портал: /client">
             <div className="space-y-3">
               <Toggle checked={clientAuth.allowRegistration !== false} onChange={v => saveClientAuth({ allowRegistration: v })} label="Разрешить регистрацию через сайт" hint="Если выключено, новые клиенты увидят «напишите нам» с контактами ниже" />
+              <Toggle checked={clientAuth.allowPurchase === true} onChange={v => saveClientAuth({ allowPurchase: v })} label="Разрешить покупку и продление абонемента в приложении" hint="Выключите, пока не настроена оплата: клиент сможет только посмотреть абонемент" />
               <Field label="Подтверждение номера телефона" hint="Демо-режим: код всегда 1234, реальная отправка имитируется">
                 <Select value={clientAuth.verification || 'none'} onChange={e => saveClientAuth({ verification: e.target.value })}>
                   <option value="none">Без подтверждения (только номер)</option>
@@ -5534,8 +5896,10 @@
                   <option value="telegram">Telegram</option>
                 </Select>
               </Field>
-              <Field label="Отмена записи не позднее чем за, часов" hint="0 — без ограничения. Администратор может отменить в любой момент.">
-                <Input type="number" min="0" max="72" value={clientAuth.cancelBeforeHours ?? 3} onChange={e => saveClientAuth({ cancelBeforeHours: clamp(Number(e.target.value) || 0, 0, 72) })} />
+              <Field label="Отмена записи не позднее чем за, часов" hint="0–72. Сохраняется, когда уводите курсор из поля. Администратор может отменить в любой момент.">
+                <Input type="number" min="0" max="72" value={cancelHours}
+                  onChange={e => setCancelHours(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                  onBlur={() => { const v = clamp(Number(cancelHours) || 0, 0, 72); setCancelHours(String(v)); saveClientAuth({ cancelBeforeHours: v }); }} />
               </Field>
               <div className="rounded-xl p-3 text-[11px] leading-relaxed" style={{ background: 'var(--panel-2)' }}>
                 <div className="flex items-center gap-1.5 font-semibold"><Icon name={clientAuth.verification === 'none' ? 'phone' : 'message-square'} size={13} />Сейчас: {verificationLabel}</div>
@@ -5553,15 +5917,13 @@
               <button className="btn btn-primary btn-sm" onClick={() => saveClientAuth({ contactTelegram: contactForm.telegram.trim(), contactInstagram: contactForm.instagram.trim() })}><Icon name="save" size={13} />Сохранить контакты</button>
             </div>
           </SectionCard>
-          <SectionCard title="Ссылка для клиентов" subtitle="Красивая подпись, внутри — адрес сервера" className="xl:col-span-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <a href={clientCfg?.lanUrl || '/client'} target="_blank" rel="noreferrer" className="btn btn-primary btn-sm"><Icon name="smartphone" size={14} />Открыть портал на телефоне</a>
-              <button className="btn btn-sm" onClick={() => { const u = clientCfg?.lanUrl || location.origin + '/client'; navigator.clipboard?.writeText(u); ui.toast('Ссылка скопирована'); }}><Icon name="copy" size={13} />Скопировать ссылку</button>
-              <button className="btn btn-sm" onClick={() => { const u = clientCfg?.lanUrl || location.origin + '/client'; navigator.clipboard?.writeText(`FitStudio — запись в студию: ${u}`); ui.toast('Текст для мессенджера скопирован'); }}><Icon name="send" size={13} />Скопировать для мессенджера</button>
+          <SectionCard title="Адрес клиентского портала" subtitle="Ссылка для клиентов" className="xl:col-span-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <a href={clientCfg?.publicUrl || clientCfg?.lanUrl || '/client'} target="_blank" rel="noreferrer" className="text-[13px] font-semibold break-all" style={{ color: 'var(--accent)' }}>{clientCfg?.publicUrl || clientCfg?.lanUrl || '/client'}</a>
+              <button className="btn btn-sm btn-icon" title="Скопировать" onClick={() => { const u = clientCfg?.publicUrl || clientCfg?.lanUrl || location.origin + '/client'; navigator.clipboard?.writeText(u); ui.toast('Ссылка скопирована'); }}><Icon name="copy" size={12} /></button>
             </div>
-            <div className="text-[10px] muted mt-2 break-all">{clientCfg?.lanUrl || 'адрес появится после подключения к серверу'}</div>
-            {(clientCfg?.lanUrls || []).length > 1 && <div className="text-[9px] muted mt-1">Если не открывается, попробуйте: {(clientCfg.lanUrls || []).slice(1).map(u => <button key={u} className="underline mr-2" onClick={() => navigator.clipboard?.writeText(u)}>{u}</button>)}</div>}
-            <div className="text-[10px] muted mt-1.5 leading-relaxed">Работает, пока телефон и компьютер в одной Wi-Fi сети. Для отправки за пределы сети нужен публичный адрес (облако или туннель). На телефоне можно выбрать в Chrome «Добавить на главный экран» — получится иконка FitStudio, а внутри останется этот же адрес.</div>
+            <div className="text-[10px] muted mt-2 break-all">Внутри сети: {clientCfg?.lanUrl || '—'}</div>
+            <div className="text-[10px] muted mt-1.5 leading-relaxed">Публичный адрес работает из любой сети, пока запущен ngrok. Локальный адрес — только в одной Wi-Fi сети. На телефоне можно добавить портал на главный экран: иконка FitStudio, внутри тот же адрес.</div>
           </SectionCard>
         </div>}
         {tab === 'data' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4"><SectionCard title="Экспорт / импорт"><p className="text-[12px] muted mb-3">Полный снимок состояния: клиенты, расписание, финансы, справочники.</p><div className="flex flex-wrap gap-2"><button className="btn btn-sm" onClick={exportJson}><Icon name="download" size={13} />Экспорт JSON</button><button className="btn btn-sm" onClick={() => fileRef.current?.click()}><Icon name="upload" size={13} />Импорт JSON</button><input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={e => importJson(e.target.files?.[0])} /></div><div className="mt-4 rounded-lg p-3 text-[11px] muted" style={{ background: 'var(--panel-2)' }}>Состояние: <b>сервер (AppState)</b><br />Размер: {Math.round(JSON.stringify(state).length / 1024)} КБ · коллекций: {COLLECTIONS.size}</div></SectionCard><SectionCard title="Сброс данных"><p className="text-[12px] muted mb-3">Вернуть приложение к детерминированному демо-baseline. Все изменения будут потеряны.</p><button className="btn btn-danger btn-sm" onClick={() => { if (confirm('Сбросить все данные к baseline? Это действие нельзя отменить.')) dispatch({ type: 'RESET' }, { message: 'Данные сброшены к baseline' }); }}><Icon name="refresh-ccw" size={13} />Сбросить к baseline</button><div className="mt-3 text-[10px] muted">Последнее обновление: {fmtDateTime(state.meta.updatedAt)} · ревизия {state.meta.revision}</div></SectionCard></div>}

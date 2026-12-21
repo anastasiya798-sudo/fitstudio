@@ -8,7 +8,9 @@ const trialSchema = z.object({
   firstName: z.string().min(1).max(80),
   lastName: z.string().max(80).optional().default(''),
   phone: z.string().min(5).max(40),
-  email: z.string().email().or(z.literal('')).optional().default('')
+  email: z.string().email().or(z.literal('')).optional().default(''),
+  contactChannel: z.enum(['telegram', 'instagram', 'viber', 'whatsapp', 'sms']).optional().default('telegram'),
+  contactValue: z.string().max(120).optional().default('')
 });
 
 // Заявка на пробное с экрана входа клиентского портала.
