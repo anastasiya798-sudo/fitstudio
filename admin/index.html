@@ -606,8 +606,8 @@
       const clients = [];
       for (let i = 0; i < 60; i++) {
         const female = i === 0 ? true : i % 2 === 0;
-        const firstName = i === 0 ? 'Петрова' : surnames[i % surnames.length];
-        const lastName = i === 0 ? 'Ольга' : (female ? femaleNames[(i * 7) % femaleNames.length] : maleNames[(i * 5) % maleNames.length]);
+        const firstName = i === 0 ? 'Ольга' : (female ? femaleNames[(i * 7) % femaleNames.length] : maleNames[(i * 5) % maleNames.length]);
+        const lastName = i === 0 ? 'Петрова' : surnames[i % surnames.length];
         const gender = female ? 'f' : 'm';
         const createdDaysAgo = i < 50 ? ri(rng, 90, 420) : ri(rng, 3, 70);
         const tags = [];
@@ -632,7 +632,7 @@
         });
       }
       // Первый клиент соответствует демо-пользователю client@studio.ru
-      clients[0].firstName = 'Петрова'; clients[0].lastName = 'Ольга'; clients[0].phone = '+375 (29) 555-01-01';
+      clients[0].firstName = 'Ольга'; clients[0].lastName = 'Петрова'; clients[0].phone = '+375 (29) 555-01-01';
       clients[0].email = 'client@studio.ru'; clients[0].birthDate = addDays(today, 5).slice(0, 4) + '-' + addDays(today, 5).slice(5);
 
       const subscriptionPlans = [
@@ -927,7 +927,7 @@
     }
 
     // ===== ПРОИЗВОДНЫЕ ДАННЫЕ =====
-    const clientName = c => c ? `${c.firstName} ${c.lastName}`.trim() : 'Клиент';
+    const clientName = c => c ? `${c.lastName} ${c.firstName}`.trim() : 'Клиент';
     const trainerName = (s, id) => (s.trainers.find(t => t.id === id) || {}).name || 'Тренер';
     const hallName = (s, id) => (s.halls.find(h => h.id === id) || {}).name || 'Зал';
     const typeOf = (s, id) => s.classTypes.find(t => t.id === id) || { name: 'Занятие', color: '#8b5cf6', icon: 'activity', durationMin: 60 };
@@ -1929,12 +1929,19 @@
           { id: 'no_show', name: 'Без предупреждения', color: '#f43f5e', consumeVisit: true }, { id: 'studio', name: 'По инициативе студии', color: '#64748b', consumeVisit: false }
         ],
         quickReplies: [
-          { id: 'qr_hello', name: 'Приветствие', description: 'Здравствуйте! Чем можем помочь?' },
-          { id: 'qr_wait', name: 'Ответим позже', description: 'Спасибо за сообщение! Ответим в течение рабочего дня.' },
-          { id: 'qr_cancel', name: 'Отмена занятия', description: 'Занятие отменено, визит вернули на абонемент.' },
-          { id: 'qr_move', name: 'Перенос записи', description: 'Да, можно перенести запись — выберите другое время в расписании в приложении.' },
-          { id: 'qr_pay', name: 'Оплата', description: 'Оплата получена, спасибо! Абонемент продлён.' },
-          { id: 'qr_bye', name: 'До встречи', description: 'До встречи в студии! Хорошей тренировки 💜' }
+          { id: 'qr_next', trigger: 'next_class', name: 'Напоминание о занятии', description: '{name}, напоминаем, что вы записаны на {class} {when} в {time}{trainer}. Ждём вас в студии!' },
+          { id: 'qr_next_short', trigger: 'next_class', name: 'Короткое напоминание', description: 'Ждём вас {when} в {time} на {class}. Если планы изменились — отмените запись в приложении.' },
+          { id: 'qr_wait', trigger: 'waitlist', name: 'Лист ожидания', description: '{name}, напоминаем: вы в листе ожидания на {class} {when} в {time}. Если место освободится, мы сразу сообщим.' },
+          { id: 'qr_sub', trigger: 'sub_expiring', name: 'Абонемент истекает', description: '{name}, ваш абонемент действует до {subEnd} (осталось {days} дн.{visits}). Продлить можно в приложении в разделе «Абонемент».' },
+          { id: 'qr_nosub', trigger: 'no_sub', name: 'Нет абонемента', description: '{name}, у вас нет активного абонемента. Выбрать тариф можно в приложении в разделе «Абонемент».' },
+          { id: 'qr_bday', trigger: 'birthday', name: 'День рождения', description: 'С днём рождения, {name}! Ждём вас на тренировке 🎉' },
+          { id: 'qr_bday_soon', trigger: 'birthday_soon', name: 'С наступающим ДР', description: '{name}, с наступающим днём рождения! Ждём вас в студии 🎁' },
+          { id: 'qr_hello', trigger: 'always', name: 'Приветствие', description: 'Здравствуйте! Чем можем помочь?' },
+          { id: 'qr_wait_answer', trigger: 'always', name: 'Ответим позже', description: 'Спасибо за сообщение! Ответим в течение рабочего дня.' },
+          { id: 'qr_cancel', trigger: 'always', name: 'Отмена занятия', description: 'Занятие отменено, визит вернули на абонемент.' },
+          { id: 'qr_move', trigger: 'always', name: 'Перенос записи', description: 'Да, можно перенести запись — выберите другое время в расписании в приложении.' },
+          { id: 'qr_pay', trigger: 'always', name: 'Оплата', description: 'Оплата получена, спасибо! Абонемент продлён.' },
+          { id: 'qr_bye', trigger: 'always', name: 'До встречи', description: 'До встречи в студии! Хорошей тренировки 💜' }
         ],
         absenceTypes: [
           { id: 'vacation', name: 'Отпуск', color: '#10b981', paid: true }, { id: 'sick', name: 'Больничный', color: '#f59e0b', paid: true },
@@ -3837,32 +3844,60 @@
       for (let y = 0; y < cells; y++) for (let x = 0; x < cells; x++) if (!(x < 8 && y < 8) && !(x > cells - 9 && y < 8) && !(x < 8 && y > cells - 9)) grid[y][x] = rng() > .52;
       return <div className="inline-grid rounded-lg p-2 bg-white border" style={{ gridTemplateColumns: `repeat(${cells}, 1fr)`, width: size, height: size, borderColor: 'var(--border)' }}>{grid.flat().map((on, i) => <span key={i} style={{ background: on ? '#0f172a' : '#fff' }} />)}</div>;
     }
-    // Подсказки для чата с клиентом: сначала контекст (занятие, абонемент, ДР),
-    // затем базовые ответы из редактируемого справочника quickReplies.
-    function suggestedReplies(state, client) {
-      const out = [];
-      if (!client) return out;
+    // Условия показа быстрых ответов (редактируются в справочнике quickReplies).
+    const QUICK_REPLY_TRIGGERS = [
+      { id: 'always', label: 'Всегда (базовый ответ)' },
+      { id: 'next_class', label: 'Ближайшее занятие' },
+      { id: 'waitlist', label: 'Клиент в листе ожидания' },
+      { id: 'sub_expiring', label: 'Абонемент истекает (≤7 дней)' },
+      { id: 'no_sub', label: 'Нет активного абонемента' },
+      { id: 'birthday', label: 'День рождения сегодня' },
+      { id: 'birthday_soon', label: 'ДР в ближайшие 14 дней' }
+    ];
+    function replyContext(state, client) {
       const sub = activeSub(state, client.id);
       const next = state.bookings
         .filter(b => b.clientId === client.id && ['booked', 'waitlist'].includes(b.status))
         .map(b => ({ ...b, ci: state.classInstances.find(ci => ci.id === b.classInstanceId) }))
         .filter(x => x.ci && new Date(`${x.ci.date}T${x.ci.timeStart}:00`) >= new Date())
         .sort((a, b) => (a.ci.date + a.ci.timeStart).localeCompare(b.ci.date + b.ci.timeStart))[0];
-      if (next) {
-        const ty = typeOf(state, next.ci.classTypeId);
-        const tr = trainerOf(state, next.ci.trainerId);
-        out.push({ id: 'next', label: `${ty.name} ${fmtDateShort(next.ci.date)}`, icon: 'calendar-check', text: `Напоминаем: ${ty.name} ${fmtDate(next.ci.date)} в ${fmtTime(next.ci.timeStart)}${tr ? ', тренер ' + tr.name : ''}. ${next.status === 'waitlist' ? 'Вы в листе ожидания.' : 'Ждём вас в студии!'}` });
-      }
-      if (sub) {
-        const days = Math.max(0, diffDays(todayISO(), sub.endDate));
-        if (days <= 7) out.push({ id: 'sub', label: `Абонемент: ${days} дн.`, icon: 'credit-card', text: `Ваш абонемент действует до ${fmtDateShort(sub.endDate)} (осталось ${days} ${plural(days, 'день', 'дня', 'дней')}). Продлить можно в приложении в разделе «Абонемент».` });
-      } else {
-        out.push({ id: 'nosub', label: 'Нет абонемента', icon: 'credit-card', text: 'У вас нет активного абонемента. Выбрать тариф можно в приложении в разделе «Абонемент».' });
-      }
+      const ty = next ? typeOf(state, next.ci.classTypeId) : null;
+      const tr = next ? trainerOf(state, next.ci.trainerId) : null;
       const bd = isBirthdaySoon(client, 14);
-      if (bd !== false) out.push({ id: 'bday', label: bd === 0 ? 'День рождения!' : `ДР через ${bd} дн.`, icon: 'cake', text: bd === 0 ? `С днём рождения, ${client.firstName}! Ждём вас на тренировке 🎉` : `${client.firstName}, с наступающим днём рождения! Ждём вас в студии 🎁` });
-      (state.dictionaries?.quickReplies || []).forEach(q => out.push({ id: 'q_' + q.id, label: q.name, icon: 'message-square', text: q.description || q.name }));
-      return out;
+      return {
+        name: client.firstName || 'друг',
+        class: ty?.name || 'занятие',
+        when: next ? (next.ci.date === todayISO() ? 'сегодня' : next.ci.date === addDays(todayISO(), 1) ? 'завтра' : fmtDate(next.ci.date)) : '',
+        time: next ? fmtTime(next.ci.timeStart) : '',
+        trainer: tr ? `, тренер ${tr.name}` : '',
+        days: sub ? Math.max(0, diffDays(todayISO(), sub.endDate)) : '',
+        visits: sub && sub.visitsTotal != null ? `, ${Math.max(0, sub.visitsTotal - sub.visitsUsed)} визитов` : '',
+        subEnd: sub ? fmtDateShort(sub.endDate) : '',
+        flags: {
+          next_class: !!next,
+          waitlist: !!next && next.status === 'waitlist',
+          sub_expiring: !!sub && diffDays(todayISO(), sub.endDate) <= 7,
+          no_sub: !sub,
+          birthday: bd === 0,
+          birthday_soon: bd !== false && bd !== 0
+        }
+      };
+    }
+    function renderReplyTemplate(text, ctx) {
+      return String(text || '')
+        .replace(/\{(\w+)\}/g, (m, k) => (ctx[k] == null ? m : String(ctx[k])))
+        .replace(/\s+([.,!?])/g, '$1')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+    }
+    function suggestedReplies(state, client) {
+      if (!client) return [];
+      const ctx = replyContext(state, client);
+      const dict = (state.dictionaries?.quickReplies || []).filter(q => q.active !== false);
+      if (!dict.length) return [{ id: 'fallback', label: 'Приветствие', icon: 'message-square', text: `Здравствуйте, ${ctx.name}! Чем можем помочь?` }];
+      return dict
+        .filter(q => (q.trigger || 'always') === 'always' || ctx.flags[q.trigger])
+        .map(q => ({ id: 'q_' + q.id, label: q.name, icon: q.icon || 'message-square', text: renderReplyTemplate(q.description || q.name, ctx) }));
     }
     function ClientDrawer({ client, route, user, onClose }) {
       const { state, dispatch, navigate, ui } = useApp();
@@ -6095,10 +6130,11 @@
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="Название" required error={err.name} className="sm:col-span-2"><Input value={f.name || ''} onChange={e => setF(x => ({ ...x, name: e.target.value }))} /></Field>
           {def.key === 'taxRegimes' && <Field label="От чего считать (база)" className="sm:col-span-2"><Select value={f.formula || 'income'} onChange={e => setF(x => ({ ...x, formula: e.target.value }))}><option value="income">С доходов (выручка)</option><option value="income_minus_expenses">С доходов минус расходы</option><option value="profit">С прибыли</option><option value="fixed">Фиксированная сумма</option></Select></Field>}
+          {def.key === 'quickReplies' && <Field label="Когда показывать" className="sm:col-span-2" hint="Подсказка появится в чате с клиентом, когда условие выполняется"><Select value={f.trigger || 'always'} onChange={e => setF(x => ({ ...x, trigger: e.target.value }))}>{QUICK_REPLY_TRIGGERS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</Select></Field>}
           <Field label="Цвет" error={err.color}><div className="flex gap-1.5"><input type="color" value={f.color || '#8b5cf6'} onChange={e => setF(x => ({ ...x, color: e.target.value }))} className="h-9 w-12 rounded border p-0.5" style={{ borderColor: 'var(--border)' }} /><Input value={f.color || ''} onChange={e => setF(x => ({ ...x, color: e.target.value }))} /></div></Field>
           {iconDicts.includes(def.key) && <Field label="Иконка Lucide"><Input value={f.icon || ''} onChange={e => setF(x => ({ ...x, icon: e.target.value }))} placeholder="activity" /></Field>}
           {numberFields.map(([k, label]) => <Field key={k} label={label}><Input type="number" step="any" value={f[k] ?? ''} onChange={e => setF(x => ({ ...x, [k]: e.target.value }))} /></Field>)}
-          <Field label="Описание" className="sm:col-span-2"><Textarea value={f.description || ''} onChange={e => setF(x => ({ ...x, description: e.target.value }))} /></Field>
+          <Field label="Описание" className="sm:col-span-2" hint={def.key === 'quickReplies' ? 'Плейсхолдеры: {name}, {class}, {when}, {time}, {trainer}, {days}, {visits}, {subEnd}' : undefined}><Textarea value={f.description || ''} onChange={e => setF(x => ({ ...x, description: e.target.value }))} /></Field>
           <div className="sm:col-span-2"><Toggle checked={f.active !== false} onChange={v => setF(x => ({ ...x, active: v }))} label="Активна" hint="Архивные записи скрываются из новых выборов, история сохраняется" /></div>
         </div>
       </Modal>;

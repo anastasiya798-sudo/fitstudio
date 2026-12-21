@@ -425,8 +425,8 @@ function createSeed(now = new Date()) {
   const clients = [];
   for (let i = 0; i < 60; i++) {
     const female = i === 0 ? true : i % 2 === 0;
-    const firstName = i === 0 ? 'Петрова' : surnames[i % surnames.length];
-    const lastName = i === 0 ? 'Ольга' : (female ? femaleNames[(i * 7) % femaleNames.length] : maleNames[(i * 5) % maleNames.length]);
+    const firstName = i === 0 ? 'Ольга' : (female ? femaleNames[(i * 7) % femaleNames.length] : maleNames[(i * 5) % maleNames.length]);
+    const lastName = i === 0 ? 'Петрова' : surnames[i % surnames.length];
     const gender = female ? 'f' : 'm';
     const createdDaysAgo = i < 50 ? ri(rng, 90, 420) : ri(rng, 3, 70);
     const tags = [];
@@ -451,7 +451,7 @@ function createSeed(now = new Date()) {
     });
   }
   // Первый клиент соответствует демо-пользователю client@studio.ru
-  clients[0].firstName = 'Петрова'; clients[0].lastName = 'Ольга'; clients[0].phone = '+375 (29) 555-01-01';
+  clients[0].firstName = 'Ольга'; clients[0].lastName = 'Петрова'; clients[0].phone = '+375 (29) 555-01-01';
   clients[0].email = 'client@studio.ru'; clients[0].birthDate = addDays(today, 5).slice(0, 4) + '-' + addDays(today, 5).slice(5);
 
   const subscriptionPlans = [
@@ -746,7 +746,7 @@ function makeReviewsFromVisits({ visits = [], classInstances = [], bookings = []
 }
 
 // ===== ПРОИЗВОДНЫЕ ДАННЫЕ =====
-const clientName = c => c ? `${c.firstName} ${c.lastName}`.trim() : 'Клиент';
+const clientName = c => c ? `${c.lastName} ${c.firstName}`.trim() : 'Клиент';
 const trainerName = (s, id) => (s.trainers.find(t => t.id === id) || {}).name || 'Тренер';
 const hallName = (s, id) => (s.halls.find(h => h.id === id) || {}).name || 'Зал';
 const typeOf = (s, id) => s.classTypes.find(t => t.id === id) || { name: 'Занятие', color: '#8b5cf6', icon: 'activity', durationMin: 60 };
@@ -1748,12 +1748,19 @@ function createDictionaries() {
       { id: 'no_show', name: 'Без предупреждения', color: '#f43f5e', consumeVisit: true }, { id: 'studio', name: 'По инициативе студии', color: '#64748b', consumeVisit: false }
     ],
     quickReplies: [
-      { id: 'qr_hello', name: 'Приветствие', description: 'Здравствуйте! Чем можем помочь?' },
-      { id: 'qr_wait', name: 'Ответим позже', description: 'Спасибо за сообщение! Ответим в течение рабочего дня.' },
-      { id: 'qr_cancel', name: 'Отмена занятия', description: 'Занятие отменено, визит вернули на абонемент.' },
-      { id: 'qr_move', name: 'Перенос записи', description: 'Да, можно перенести запись — выберите другое время в расписании в приложении.' },
-      { id: 'qr_pay', name: 'Оплата', description: 'Оплата получена, спасибо! Абонемент продлён.' },
-      { id: 'qr_bye', name: 'До встречи', description: 'До встречи в студии! Хорошей тренировки 💜' }
+      { id: 'qr_next', trigger: 'next_class', name: 'Напоминание о занятии', description: '{name}, напоминаем, что вы записаны на {class} {when} в {time}{trainer}. Ждём вас в студии!' },
+      { id: 'qr_next_short', trigger: 'next_class', name: 'Короткое напоминание', description: 'Ждём вас {when} в {time} на {class}. Если планы изменились — отмените запись в приложении.' },
+      { id: 'qr_wait', trigger: 'waitlist', name: 'Лист ожидания', description: '{name}, напоминаем: вы в листе ожидания на {class} {when} в {time}. Если место освободится, мы сразу сообщим.' },
+      { id: 'qr_sub', trigger: 'sub_expiring', name: 'Абонемент истекает', description: '{name}, ваш абонемент действует до {subEnd} (осталось {days} дн.{visits}). Продлить можно в приложении в разделе «Абонемент».' },
+      { id: 'qr_nosub', trigger: 'no_sub', name: 'Нет абонемента', description: '{name}, у вас нет активного абонемента. Выбрать тариф можно в приложении в разделе «Абонемент».' },
+      { id: 'qr_bday', trigger: 'birthday', name: 'День рождения', description: 'С днём рождения, {name}! Ждём вас на тренировке 🎉' },
+      { id: 'qr_bday_soon', trigger: 'birthday_soon', name: 'С наступающим ДР', description: '{name}, с наступающим днём рождения! Ждём вас в студии 🎁' },
+      { id: 'qr_hello', trigger: 'always', name: 'Приветствие', description: 'Здравствуйте! Чем можем помочь?' },
+      { id: 'qr_wait_answer', trigger: 'always', name: 'Ответим позже', description: 'Спасибо за сообщение! Ответим в течение рабочего дня.' },
+      { id: 'qr_cancel', trigger: 'always', name: 'Отмена занятия', description: 'Занятие отменено, визит вернули на абонемент.' },
+      { id: 'qr_move', trigger: 'always', name: 'Перенос записи', description: 'Да, можно перенести запись — выберите другое время в расписании в приложении.' },
+      { id: 'qr_pay', trigger: 'always', name: 'Оплата', description: 'Оплата получена, спасибо! Абонемент продлён.' },
+      { id: 'qr_bye', trigger: 'always', name: 'До встречи', description: 'До встречи в студии! Хорошей тренировки 💜' }
     ],
     absenceTypes: [
       { id: 'vacation', name: 'Отпуск', color: '#10b981', paid: true }, { id: 'sick', name: 'Больничный', color: '#f59e0b', paid: true },

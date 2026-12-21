@@ -176,7 +176,7 @@
     ];
     const contactLabel = id => (CONTACT_CHANNELS.find(x => x.id === id) || {}).label || 'Связь';
     const contactIcon = id => (CONTACT_CHANNELS.find(x => x.id === id) || {}).icon || 'message-circle';
-    const clientName = c => c ? `${c.firstName || ''} ${c.lastName || ''}`.trim() : 'Клиент';
+    const clientName = c => c ? `${c.lastName || ''} ${c.firstName || ''}`.trim() : 'Клиент';
     const planOf = (state, id) => (state.subscriptionPlans || []).find(p => p.id === id) || { name: 'Тариф', price: 0, durationDays: 30, visitsLimit: null };
     const typeOf = (state, id) => (state.classTypes || []).find(t => t.id === id) || { name: 'Занятие', color: '#7c3aed', icon: 'activity', durationMin: 60, description: '' };
     const trainerOf = (state, id) => (state.trainers || []).find(t => t.id === id) || null;
@@ -483,10 +483,9 @@
                 <div className="text-[16px] font-semibold mt-2">Введите код</div>
                 <div className="text-[12px] muted mt-1">{hint || `Код отправлен через ${channelLabel}`} на {phone}</div>
                 <div className="mt-4 space-y-3">
-                  <Input inputMode="numeric" maxLength={6} placeholder="1234" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} className="text-center text-[22px] tracking-[8px] font-semibold" style={{ letterSpacing: 8 }} />
+                  <Input inputMode="numeric" maxLength={6} placeholder="Код" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} className="text-center text-[22px] tracking-[8px] font-semibold" style={{ letterSpacing: 8 }} />
                   {error && <div className="text-[12px] text-rose-500 flex items-center gap-1.5"><Icon name="alert-circle" size={14} />{error}</div>}
                   <button className="btn btn-primary w-full btn-lg" disabled={busy || !code} onClick={() => doLogin(code)}>{busy ? 'Проверяем…' : 'Войти'}</button>
-                  <div className="text-[11px] muted text-center">Демо-режим: код <b>1234</b></div>
                 </div>
               </>}
 
@@ -509,7 +508,7 @@
                   <Field label={samePhoneApplies && reg.samePhone ? 'Контакт (номер телефона)' : `Контакт в ${contactLabel(reg.contactChannel)}`}>
                     <Input value={samePhoneApplies && reg.samePhone ? phone : reg.contactValue} onChange={e => setReg(r => ({ ...r, samePhone: false, contactValue: e.target.value }))} placeholder={reg.contactChannel === 'instagram' ? '@nickname' : '@nickname или номер'} />
                   </Field>
-                  {verificationOn && <Field label={`Код подтверждения из ${channelLabel}`} hint="Демо-код: 1234"><Input inputMode="numeric" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="1234" /></Field>}
+                  {verificationOn && <Field label={`Код подтверждения из ${channelLabel}`} hint={`Код отправлен через ${channelLabel}`}><Input inputMode="numeric" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="Код из сообщения" /></Field>}
                   {error && <div className="text-[12px] rounded-lg px-3 py-2 flex items-start gap-2" style={{ background: '#fff1f2', color: '#be123c' }}><Icon name="alert-circle" size={14} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
                   <button className="btn btn-primary w-full btn-lg" disabled={busy} onClick={doRegister}>{busy ? <><Icon name="loader-2" size={16} className="animate-spin" />Создаём…</> : <>Зарегистрироваться<Icon name="arrow-right" size={16} /></>}</button>
                   <div className="text-[10px] muted text-center leading-relaxed">Нажимая кнопку, вы соглашаетесь на обработку персональных данных для записи в студию.</div>
@@ -528,9 +527,7 @@
               </button>
             </div>
 
-            <div className="mt-4 rounded-xl p-3 text-[11px] leading-relaxed" style={{ background: '#fff', border: '1px dashed var(--border)', color: 'var(--muted)' }}>
-              <b className="text-slate-700">Демо-вход:</b> телефон <b>+375 (29) 555-01-01</b>{verificationOn ? <> и код <b>1234</b></> : <span> (без кода)</span>}. Любой другой номер создаст новый аккаунт.
-            </div>
+
           </div>
         </div>
 
