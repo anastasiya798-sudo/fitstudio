@@ -32,9 +32,9 @@ npm start
 
 - `Запустить FitStudio.cmd` — поднимает только FitStudio (3100) и открывает админку.
 - `Запустить всё.cmd` — поднимает FitStudio (3100) и второй проект OrgManager (3000, папка `F:\opencode\ypr`).
-- `Открыть доступ из интернета.cmd` — временный публичный HTTPS-туннель Cloudflare к вашему серверу. Ссылка вида `https://....trycloudflare.com` копируется в буфер обмена и работает с любого интернета, пока окно открыто. Ссылка публичная и меняется при каждом запуске; для постоянного адреса нужен именованный туннель или деплой в облако.
+- `Открыть доступ (ngrok).cmd` — публичная HTTPS-ссылка через ngrok для доступа с телефона из любой сети. Домен берётся из `server/.env` (`NGROK_DOMAIN`), authtoken хранится в конфиге ngrok. Первый визит в браузере показывает предупреждение ngrok (один раз, кнопка «Visit Site»). Работает, пока открыто окно ngrok и включён компьютер.
 
-Оба скрипта проверяют, не занят ли порт, и не запускают второй экземпляр. Путь ко второму проекту можно переопределить переменной `ORG_DIR`, порт — `ORG_PORT`.
+Скрипты проверяют, не занят ли порт, и не запускают второй экземпляр. Путь ко второму проекту можно переопределить переменной `ORG_DIR`, порт — `ORG_PORT`.
 
 ## Демо-доступ
 
@@ -186,12 +186,13 @@ POST /api/public/trial-request      # заявка на пробное с экр
 
 ## Переезд в облако
 
-1. Создайте PostgreSQL (Neon / Supabase / Railway).
-2. В `server/prisma/schema.prisma` поменяйте `provider = "sqlite"` на `"postgresql"`.
-3. Укажите `DATABASE_URL` в `.env`.
-4. `npx prisma migrate deploy && npm run seed` (или перенесите данные).
-5. Задеплойте сервер (Railway / Render / VPS + pm2).
-6. Настройте HTTPS и `CORS_ORIGINS`; WebSocket автоматически станет `wss://.../ws`.
+Готовый вариант деплоя — в **`DEPLOY.md`** и `render.yaml` (Render + PostgreSQL). Кратко:
+
+1. Создайте PostgreSQL (Neon / Supabase / Railway) или используйте Render Postgres.
+2. В `server/prisma/schema.prisma` поменяйте `provider = "sqlite"` на `"postgresql"` (на Render это делает `server/scripts/prepare-deploy.js` автоматически).
+3. Укажите `DATABASE_URL` в `.env` или в переменных окружения хостинга.
+4. `npm run seed` и запуск сервера на хостинге.
+5. Настройте HTTPS и `CORS_ORIGINS`; WebSocket автоматически станет `wss://.../ws`.
 
 Код сервера и клиентов не меняется. Единственный нюанс: WebSocket-инстанс один; для нескольких инстансов нужен Redis Pub/Sub.
 

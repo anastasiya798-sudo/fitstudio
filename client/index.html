@@ -154,7 +154,7 @@
     const uid = p => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
     const normalizePhone = v => String(v || '').replace(/\D/g, '');
     const byPhoneDigits = v => { let n = normalizePhone(v); if (n.startsWith('80')) n = '375' + n.slice(2); else if (n.length === 9) n = '375' + n; else if (n.startsWith('0') && n.length === 10) n = '375' + n.slice(1); return n; };
-    const isValidPhone = v => { const n = byPhoneDigits(v); return n.length === 12 && n.startsWith('375') && /^(17|25|29|33|44)/.test(n.slice(3)); };
+    const isValidPhone = v => { const n = byPhoneDigits(v); return n.length === 12 && n.startsWith('375'); };
     function formatPhoneInput(v) {
       const n = byPhoneDigits(v).slice(0, 12);
       if (!n) return '';
@@ -458,7 +458,10 @@
                 <div className="text-[12px] muted mt-1">Введите номер телефона, который указан в студии.</div>
                 <div className="mt-4 space-y-3">
                   <Field label="Телефон" hint="Нет номера в базе? Создадим аккаунт автоматически">
-                    <Input inputMode="tel" autoComplete="tel" placeholder="+375 (29) 123-45-67" value={phone} onChange={e => setPhone(formatPhoneInput(e.target.value))} onKeyDown={e => { if (e.key === 'Enter') continuePhone(); }} />
+                    <Input inputMode="tel" autoComplete="tel" placeholder="+375 (29) 123-45-67" value={phone}
+                      onChange={e => setPhone(e.target.value.replace(/[^\d+()\-\s]/g, '').slice(0, 20))}
+                      onBlur={() => setPhone(formatPhoneInput(phone))}
+                      onKeyDown={e => { if (e.key === 'Enter') continuePhone(); }} />
                   </Field>
                   {error && <div className="text-[12px] rounded-lg px-3 py-2 flex items-start gap-2" style={{ background: '#fff1f2', color: '#be123c' }}><Icon name="alert-circle" size={14} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
                   {contactsBlock}

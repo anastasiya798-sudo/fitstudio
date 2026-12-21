@@ -288,7 +288,7 @@
     }
     function normalizePhone(v) { return String(v || '').replace(/\D/g, ''); }
     function byPhoneDigits(v) { let n = normalizePhone(v); if (n.startsWith('80')) n = '375' + n.slice(2); else if (n.length === 9) n = '375' + n; else if (n.startsWith('0') && n.length === 10) n = '375' + n.slice(1); return n; }
-    function isValidPhone(v) { const n = byPhoneDigits(v); return n.length === 12 && n.startsWith('375') && /^(17|25|29|33|44)/.test(n.slice(3)); }
+    function isValidPhone(v) { const n = byPhoneDigits(v); return n.length === 12 && n.startsWith('375'); }
     function isValidEmail(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim()); }
     function phoneDigits(v) { return byPhoneDigits(v); }
     function formatPhoneInput(v) {

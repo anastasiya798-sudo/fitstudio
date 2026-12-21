@@ -84,15 +84,23 @@ async function loginStaff(email, password) {
   return { user: safeUser(u), tokens: await issueTokens(identity) };
 }
 
+function phoneKey(phone) {
+  let n = domain.normalizePhone(phone);
+  if (n.startsWith('80')) n = '375' + n.slice(2);
+  else if (n.length === 9) n = '375' + n;
+  else if (n.startsWith('0') && n.length === 10) n = '375' + n.slice(1);
+  return (n.startsWith('375') && n.length >= 12) ? n.slice(-9) : null;
+}
+
 function phoneTail(phone) {
   const n = domain.normalizePhone(phone);
   return n.length > 10 ? n.slice(-10) : n;
 }
 
 function findClientByPhone(state, phone) {
-  const tail = phoneTail(phone);
-  if (!tail) return null;
-  return state.clients.find(c => phoneTail(c.phone) === tail) || null;
+  const key = phoneKey(phone);
+  if (!key) return null;
+  return state.clients.find(c => phoneKey(c.phone) === key) || null;
 }
 
 function clientIdentity(client) {
