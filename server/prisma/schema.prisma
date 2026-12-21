@@ -1,0 +1,98 @@
+// FitStudio v3.1 — схема БД.
+//
+// Локально: SQLite. В облаке: поменяйте provider на "postgresql"
+// и DATABASE_URL в .env. Остальной код не меняется.
+//
+// Каноническое состояние домена хранится агрегатом в AppState.json
+// (весь стор SPA: клиенты, записи, абонементы, финансовая модель и т.д.).
+// Это осознанный компромисс этапа v3.1: фронтенд уже работает с целостным
+// стором и единым reducer'ом, а сервер делает его источником истины.
+// Реляционные таблицы (User, Event, AuditLog, RefreshToken) вынесены
+// отдельно, а ресурсные REST-эндпоинты читают срез агрегата.
+// Переход к полностью нормализованным таблицам (Client, Booking, ...)
+// описан в README и не требует изменения API-контрактов.
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ─── ПОЛЬЗОВАТЕЛИ И ДОСТУП ───
+model User {
+  id           String   @id
+  email        String   @unique
+  passwordHash String
+  role         String // director | admin | trainer | accountant | client
+  name         String
+  avatarColor  String   @default("#7C3AED")
+  trainerId    String?
+  clientId     String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  refreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String?
+  clientId  String?
+  role      String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([clientId])
+}
+
+// ─── КАНОНИЧЕСКОЕ СОСТОЯНИЕ ───
+model AppState {
+  id        Int      @id @default(1)
+  json      String // полный стор FitStudio (JSON)
+  revision  Int      @default(1)
+  updatedAt DateTime @updatedAt
+}
+
+// ─── ЖУРНАЛ СОБЫТИЙ (для догона после reconnect) ───
+model Event {
+  id             String   @id @default(cuid())
+  seq            Int      @unique
+  channel        String
+  event          String
+  payload        String // JSON действия
+  actorId        String?
+  actorRole      String?
+  targetClientId String?
+  sourceTabId    String?
+  createdAt      DateTime @default(now())
+
+  @@index([channel, seq])
+  @@index([targetClientId, seq])
+}
+
+// ─── АУДИТ МУТАЦИЙ ───
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  clientId   String?
+  role       String?
+  action     String
+  entityType String
+  entityId   String?
+  before     String? // JSON
+  after      String? // JSON
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}

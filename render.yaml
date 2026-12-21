@@ -1,0 +1,35 @@
+# Render Blueprint для FitStudio v3.1
+# Подключение: Render Dashboard → New → Blueprint → выбрать репозиторий.
+# Render прочитает этот файл, создаст веб-сервис и бесплатную PostgreSQL.
+services:
+  - type: web
+    name: fitstudio
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: cd server && npm install --include=dev && node scripts/prepare-deploy.js && npx prisma generate && npx prisma db push && node src/seed.js
+    startCommand: node server/src/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: fitstudio-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: ACCESS_TTL
+        value: 15m
+      - key: REFRESH_TTL_DAYS
+        value: "30"
+      - key: DEMO_CODE
+        value: "1234"
+
+databases:
+  - name: fitstudio-db
+    plan: free
+    databaseName: fitstudio
+    user: fitstudio
